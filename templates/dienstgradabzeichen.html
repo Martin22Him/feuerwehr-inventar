@@ -223,7 +223,7 @@
                                             'static',
                                             filename='dienstgradabzeichen/' ~ item['bild_datei']
                                         ) }}"
-                                        alt="Dienstgradabzeichen {{ item['bezeichnung_maennlich'] }}"
+                                        alt=""
                                         class="abzeichen-bild"
                                     >
 
@@ -241,7 +241,11 @@
                             <!-- Dienstgrad -->
                             <td>
 
-                                {{ item["bezeichnung_maennlich"] }}
+                                {{ item["bezeichnung_maennlich"] or item["bezeichnung_weiblich"] }}
+                                {% if item["bezeichnung_maennlich"] and item["bezeichnung_weiblich"]
+                                      and item["bezeichnung_weiblich"] != item["bezeichnung_maennlich"] %}
+                                    / {{ item["bezeichnung_weiblich"] }}
+                                {% endif %}
 
                             </td>
 
@@ -255,15 +259,18 @@
                                         type="number"
                                         name="bestand_{{ item['bestand_id'] }}"
                                         class="bestand-input"
-                                        value="{{ item['gesamtbestand'] / 2 }}"
+                                        value="{{ item['gesamtbestand'] // 2 }}"
                                         min="0"
-                                        step="0.5"
+                                        step="1"
+                                        inputmode="numeric"
+                                        aria-label="Gesamtbestand in Paaren für {{ item['bezeichnung_maennlich'] or item['bezeichnung_weiblich'] }}"
                                     >
+                                    {% if item["gesamtbestand"] % 2 %}<span>+ 1 Stück</span>{% endif %}
 
                                 {% else %}
 
                                     <span class="bestand-zahl">
-                                        {{ (item["gesamtbestand"] / 2)|string|replace('.', ',')|replace(',0', '') }}
+                                        {{ item["gesamtbestand"] // 2 }}{% if item["gesamtbestand"] % 2 %} + 1 Stück{% endif %}
                                     </span>
 
                                 {% endif %}
@@ -274,7 +281,7 @@
                             <!-- Ausgegeben -->
                             <td>
 
-                                {{ (item["ausgegeben"] / 2)|string|replace('.', ',')|replace(',0', '') }}
+                                {{ item["ausgegeben"] // 2 }}{% if item["ausgegeben"] % 2 %} + 1 Stück{% endif %}
 
                             </td>
 
@@ -283,7 +290,7 @@
                             <td>
 
                                 <span class="verfuegbar">
-                                    {{ (item["verfuegbar"] / 2)|string|replace('.', ',')|replace(',0', '') }}
+                                    {{ item["verfuegbar"] // 2 }}{% if item["verfuegbar"] % 2 %} + 1 Stück{% endif %}
                                 </span>
 
                             </td>

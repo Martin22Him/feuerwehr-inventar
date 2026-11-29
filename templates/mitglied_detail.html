@@ -26,20 +26,52 @@
     }
 
     .dienstgrad-form {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: flex-end;
-        gap: 12px;
-        margin-top: 16px;
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(9rem, 1fr);
+        gap: 14px 16px;
+        max-width: 44rem;
+        margin-top: 20px;
+        padding-top: 16px;
+        border-top: 1px solid #ddd;
     }
 
     .dienstgrad-form label {
         display: grid;
-        gap: 4px;
+        gap: 6px;
+        color: #252525;
+        font-weight: 600;
     }
 
+    .dienstgrad-form select,
     .dienstgrad-form input[type="number"] {
-        width: 100px;
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 44px;
+        padding: 9px 12px;
+        border: 1px solid #a6a6a6;
+        border-radius: 8px;
+        background: #fff;
+        color: #222;
+        font: inherit;
+        font-weight: 400;
+    }
+
+    .dienstgrad-form select:focus-visible,
+    .dienstgrad-form input:focus-visible {
+        outline: 2px solid #9b2525;
+        outline-offset: 2px;
+    }
+
+    .dienstgrad-form button {
+        grid-column: 1 / -1;
+        justify-self: start;
+        min-height: 44px;
+    }
+
+    @media (max-width: 540px) {
+        .dienstgrad-form {
+            grid-template-columns: minmax(0, 1fr);
+        }
     }
 
     .dienstgrad-box {
@@ -259,7 +291,7 @@
                 </div>
 
                 <div>
-                    {{ (anzahl / 2)|string|replace('.', ',')|replace(',0', '') }} Paar
+                    {{ anzahl // 2 }} Paar{% if anzahl % 2 %} + 1 Stück{% endif %}
                 </div>
 
             </div>
@@ -279,17 +311,16 @@
                 <label for="dienstgrad_id">Dienstgrad
                     <select id="dienstgrad_id" name="dienstgrad_id" required>
                         <option value="">Dienstgrad auswählen</option>
-                        {% set weiblich = (mitglied["geschlecht"] or "")|trim|lower in ["frau", "weiblich", "w"] %}
                         {% for grad in dienstgrade %}
                             <option value="{{ grad['id'] }}" {% if grad["id"] == mitglied["dienstgrad_id"] %}selected{% endif %}>
-                                {{ grad["bezeichnung_weiblich"] if weiblich else grad["bezeichnung_maennlich"] }}
+                                {{ grad["bezeichnung"] }}
                             </option>
                         {% endfor %}
                     </select>
                 </label>
                 <label for="paare">Ausgegebene Paare
                     <input id="paare" name="paare" type="number" min="0"
-                           step="{{ '0.5' if anzahl % 2 else '1' }}" value="{{ anzahl / 2 }}" required>
+                           step="1" inputmode="numeric" value="{{ anzahl // 2 }}" required>
                 </label>
                 <button type="submit" class="nav-button">Dienstgrad und Ausgabe speichern</button>
             </form>

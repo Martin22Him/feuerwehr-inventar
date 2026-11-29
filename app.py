@@ -1,7 +1,6 @@
 import os
 import sqlite3
 from datetime import datetime
-from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
 
@@ -1757,16 +1756,24 @@ def mitglied_neu():
     )
 
 def abzeichen_stueckzahl(paarzahl):
-    try:
-        paare = Decimal(paarzahl.strip().replace(",", "."))
-        if not paare.is_finite() or not 0 <= paare <= Decimal("1073741823.5"):
-            raise ValueError
-        stueck = paare * 2
-        if stueck != int(stueck):
-            raise ValueError
-    except (InvalidOperation, ValueError):
-        raise ValueError("Bitte eine gültige Paarzahl eingeben. Ein Stück entspricht 0,5 Paar.") from None
-    return int(stueck)
+    paarzahl = paarzahl.strip()
+    if not paarzahl.isascii() or not paarzahl.isdecimal() or len(paarzahl) > 10:
+        raise ValueError("Bitte eine ganze, nicht negative Paarzahl eingeben.")
+    paare = int(paarzahl)
+    if paare > 1073741823:
+        raise ValueError("Die eingegebene Paarzahl ist zu groß.")
+    return paare * 2
+
+
+def dienstgrad_fuer_mitglied(grad, geschlecht):
+    maennlich = (grad["bezeichnung_maennlich"] or "").strip()
+    weiblich = (grad["bezeichnung_weiblich"] or "").strip()
+    if geschlecht in {"weiblich", "w", "frau", "f", "female"}:
+        return weiblich or maennlich
+    if geschlecht in {"männlich", "maennlich", "m", "mann", "male"}:
+        return maennlich or weiblich
+    return " / ".join(dict.fromkeys(filter(None, (maennlich, weiblich))))
+
 
 
 @app.route("/mitglieder/<int:id>/dienstgrad", methods=["POST"])
@@ -1825,8 +1832,9 @@ def mitglied_dienstgrad_speichern(id):
                 WHERE bestand_id = ?
             """, (id, id, bestand["id"]))
             ausgabe = cursor.fetchone()
-            if anzahl % 2 and (dienstgrad_id != mitglied["dienstgrad_id"] or anzahl != ausgabe["bisher"]):
-                raise ValueError("Neue Abzeichen bitte in ganzen Paaren ausgeben.")
+            # Ein vorhandenes Einzelstück bei unveränderter Ausgabe beibehalten.
+            if dienstgrad_id == mitglied["dienstgrad_id"] and anzahl == ausgabe["bisher"] // 2 * 2:
+                anzahl = ausgabe["bisher"]
             if anzahl and anzahl > bestand["gesamtbestand"] - ausgabe["andere"]:
                 raise ValueError("Der verfügbare Bestand reicht für diese Ausgabe nicht aus.")
 
@@ -1941,16 +1949,8 @@ def mitglied_detail(id):
     # ---------------------------------------------------------
     # Angezeigte Dienstgradbezeichnung bestimmen
     # ---------------------------------------------------------
-    dienstgrad_bezeichnung = None
-
-    if mitglied["dienstgrad_id"]:
-
-        geschlecht = (mitglied["geschlecht"] or "").strip().lower()
-
-        if geschlecht in ["frau", "weiblich", "w"]:
-            dienstgrad_bezeichnung = mitglied["bezeichnung_weiblich"]
-        else:
-            dienstgrad_bezeichnung = mitglied["bezeichnung_maennlich"]
+    geschlecht = (mitglied["geschlecht"] or "").strip().lower()
+    dienstgrad_bezeichnung = dienstgrad_fuer_mitglied(mitglied, geschlecht)
 
     # ---------------------------------------------------------
     # Dienstgradabzeichen des Mitglieds laden
@@ -2054,7 +2054,10 @@ def mitglied_detail(id):
             WHERE aktiv = TRUE
             ORDER BY sortierung, id
         """)
-        dienstgrade = cursor.fetchall()
+        dienstgrade = [
+            {"id": grad["id"], "bezeichnung": dienstgrad_fuer_mitglied(grad, geschlecht)}
+            for grad in cursor.fetchall()
+        ]
 
     verbindung.close()
 
@@ -3506,7 +3509,8 @@ def dienstgradabzeichen():
                 if wert == "":
                     continue
 
-                neuer_bestand = abzeichen_stueckzahl(wert)
+                # Die Eingabe ändert nur die Anzahl vollständiger Paare.
+                neuer_bestand = abzeichen_stueckzahl(wert) + bestand["gesamtbestand"] % 2
 
                 # Bereits ausgegebene Abzeichen ermitteln
                 db_execute(cursor, """
@@ -3522,7 +3526,7 @@ def dienstgradabzeichen():
                 if neuer_bestand < ausgegeben:
                     raise ValueError(
                         f"Der Gesamtbestand kann nicht auf "
-                        f"{neuer_bestand} gesetzt werden, weil bereits "
+                        f"{neuer_bestand // 2} Paar gesetzt werden, weil bereits "
                         f"{ausgegeben} Abzeichen ausgegeben sind."
                     )
 
