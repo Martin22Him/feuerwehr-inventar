@@ -1,21 +1,23 @@
 {% extends "base.html" %}
 
-{% block title %}Gerätschaften{% endblock %}
+{% block title %}{{ "Gerätelager" if lager else "Gerätschaften" }}{% endblock %}
 
 {% block content %}
 
 <div class="box">
-    <h2>Gerätschaften</h2>
+    <h2>{{ "Gerätelager" if lager else "Gerätschaften" }}</h2>
 
     <form method="get">
         <input type="text" name="suche" placeholder="Suche..." value="{{ suche }}">
 
+        {% if not lager %}
         <select name="fahrzeug">
-            <option value="">Alle Fahrzeuge</option>
+            <option value="">Alle Standorte</option>
             {% for f in fahrzeuge %}
                 <option value="{{ f }}" {% if f == fahrzeug %}selected{% endif %}>{{ f }}</option>
             {% endfor %}
         </select>
+        {% endif %}
 
         <select name="kategorie">
             <option value="">Alle Kategorien</option>
@@ -44,7 +46,7 @@
                 <th>Name</th>
                 <th>Hersteller</th>
                 <th>Kategorie</th>
-                <th>Fahrzeug</th>
+                <th>Standort</th>
                 <th>Fachnummer</th>
                 <th>Prüfdatum</th>
                 <th>Ablaufdatum</th>

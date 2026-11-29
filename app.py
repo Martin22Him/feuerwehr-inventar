@@ -1269,8 +1269,9 @@ def startseite():
     )
 
 @app.route("/geraete")
+@app.route("/geraete/lager", defaults={"lager": True}, endpoint="geraetelager")
 @geraetewart_required
-def geraete():
+def geraete(lager=False):
     df = lade_geraete_aus_db()
 
     aktive_wehr = get_aktive_wehr_id()
@@ -1281,8 +1282,8 @@ def geraete():
 
     if "aktiv" in df.columns:
         df = df[df["aktiv"].astype(str).str.lower().isin(["true", "t", "1"])]
-    
-    fahrzeug = request.args.get("fahrzeug", "")
+
+    fahrzeug = "Lager" if lager else request.args.get("fahrzeug", "")
     kategorie = request.args.get("kategorie", "")
     suche = request.args.get("suche", "")
 
@@ -1312,6 +1313,7 @@ def geraete():
 
     return render_template(
         "geraete.html",
+        lager=lager,
         daten=daten,
         fahrzeug=fahrzeug,
         kategorie=kategorie,
