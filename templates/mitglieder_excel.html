@@ -38,6 +38,11 @@
         line-height: 1.6;
     }
 
+    .excel-konflikt-option {
+        display: block;
+        margin-top: 8px;
+    }
+
     .excel-tabelle {
         overflow-x: auto;
     }
@@ -71,6 +76,9 @@
     <h2 id="excel-vorschau">Vorschau</h2>
     {% set freie_spinde = vorschau|selectattr('frei')|list|length %}
     <p>{{ vorschau|length - freie_spinde }} Personenzeilen · {{ freie_spinde }} freie Spinde</p>
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="vorschau_token" value="{{ token }}">
     <div class="excel-tabelle">
         <table class="inventar-tabelle">
             <thead>
@@ -96,23 +104,61 @@
                     <td>{{ eintrag.dienstgrad or '–' }}</td>
                     <td>{{ eintrag.wehr or '–' }}</td>
                     <td>{{ eintrag.abteilung or '–' }}</td>
-                    <td>{{ eintrag.aktion }}</td>
+                    <td>
+                        {% if eintrag.wahl %}
+                            {% set zeile = eintrag.zeile %}
+                            {% if eintrag.bestand %}
+                                <p><strong>Vorhanden:</strong> {{ eintrag.bestand.name }},
+                                    Spind {{ eintrag.bestand.spind or '–' }},
+                                    {{ eintrag.bestand.dienstgrad or 'ohne Dienstgrad' }}</p>
+                            {% endif %}
+                            <label for="konflikt-{{ zeile }}">Aktion für Zeile {{ zeile }}</label>
+                            <select name="konflikt_{{ zeile }}" id="konflikt-{{ zeile }}"
+                                    {% if eintrag.wahl_noetig %}required{% endif %}>
+                                <option value="">{{ 'Bitte wählen' if eintrag.wahl_noetig else eintrag.aktion }}</option>
+                                <option value="behalten" {% if request.form.get('konflikt_' ~ zeile) == 'behalten' %}selected{% endif %}>
+                                    {{ 'Vorhandenen Datensatz behalten' if eintrag.bestand else 'Excel-Zeile überspringen' }}
+                                </option>
+                                {% if eintrag.bestand and eintrag.bestand.aktiv and not eintrag.fehler %}
+                                    <option value="aktualisieren" {% if request.form.get('konflikt_' ~ zeile) == 'aktualisieren' %}selected{% endif %}>Vorhandenen Datensatz aktualisieren</option>
+                                    {% if not eintrag.spind_belegt %}
+                                        <option value="ersetzen" {% if request.form.get('konflikt_' ~ zeile) == 'ersetzen' %}selected{% endif %}>Durch Excel-Datensatz ersetzen</option>
+                                    {% endif %}
+                                {% endif %}
+                            </select>
+                            {% if eintrag.bestand and eintrag.bestand.aktiv and not eintrag.fehler %}
+                                {% if eintrag.spind and not eintrag.spind_belegt and eintrag.spind != eintrag.bestand.spind %}
+                                    <label class="excel-konflikt-option">
+                                        <input type="checkbox" name="spind_{{ zeile }}" value="1" {% if request.form.get('spind_' ~ zeile) %}checked{% endif %}>
+                                        Bei Aktualisierung Spind übernehmen
+                                    </label>
+                                {% endif %}
+                                {% if eintrag.dienstgrad_id and eintrag.dienstgrad_id != eintrag.bestand.dienstgrad_id %}
+                                    <label class="excel-konflikt-option">
+                                        <input type="checkbox" name="grad_{{ zeile }}" value="1" {% if request.form.get('grad_' ~ zeile) %}checked{% endif %}>
+                                        Bei Aktualisierung Dienstgrad übernehmen und bisherige Abzeichen zurückbuchen
+                                    </label>
+                                {% endif %}
+                                {% if not eintrag.spind_belegt %}
+                                    <label class="excel-konflikt-option">
+                                        <input type="checkbox" name="ersetzen_{{ zeile }}" value="1" {% if request.form.get('ersetzen_' ~ zeile) %}checked{% endif %}>
+                                        Beim Ersetzen bisherigen Datensatz löschen und Ausgaben zurückbuchen
+                                    </label>
+                                {% endif %}
+                            {% endif %}
+                        {% else %}
+                            {{ eintrag.aktion }}
+                        {% endif %}
+                    </td>
                     <td>{{ eintrag.hinweise|join(' · ') or '–' }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
-    {% if token %}
-        <p>Vorhandene Mitglieder behalten ihren Dienstgrad und Spind. Neue Mitglieder werden ohne gebuchte Kleidung oder Abzeichenausgabe angelegt.</p>
-        <form method="post">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <input type="hidden" name="vorschau_token" value="{{ token }}">
-            <button class="nav-button" type="submit" name="aktion" value="uebernehmen">In die Datenbank übernehmen</button>
-        </form>
-    {% else %}
-        <p>Bitte korrigiere die Konflikte in der Datei und lade sie erneut hoch.</p>
-    {% endif %}
+        <p>Beim Aktualisieren bleibt die Kleidung zugeordnet. Eine fehlende externe ID wird aus Excel ergänzt, wenn vorhanden. Neu angelegte Mitglieder starten ohne gebuchte Ausgaben.</p>
+        <button class="nav-button" type="submit" name="aktion" value="uebernehmen">In die Datenbank übernehmen</button>
+    </form>
 </section>
 {% endif %}
 

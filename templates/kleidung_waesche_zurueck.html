@@ -65,8 +65,11 @@
 
         <div class="info-zeile">
             <strong>Mitglied:</strong>
-            {{ kleidungsstueck["vorname"] }}
-            {{ kleidungsstueck["nachname"] }}
+            {% if kleidungsstueck["mitglied_id"] %}
+                {{ kleidungsstueck["vorname"] }} {{ kleidungsstueck["nachname"] }}
+            {% else %}
+                Unzugeordnet · Rückgabe ins Lager
+            {% endif %}
         </div>
 
         <div class="info-zeile">

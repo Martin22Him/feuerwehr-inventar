@@ -1800,15 +1800,18 @@ def lies_mitglieder_excel(datei):
     return eintraege
 
 
-def plane_mitglieder_import(cursor, wehr, eintraege):
+def plane_mitglieder_import(cursor, wehr, eintraege, *, sperren=False):
+    sperre = " FOR UPDATE OF m" if sperren and USING_POSTGRES else ""
     db_execute(cursor, """
         SELECT m.id, m.vorname, m.nachname, m.spindnummer, m.dienstgrad_id,
-               m.aktiv, x.externe_id
+               m.aktiv, x.externe_id, d.bezeichnung_maennlich, d.bezeichnung_weiblich,
+               m.geschlecht
         FROM mitglieder m
+        LEFT JOIN dienstgrade d ON d.id = m.dienstgrad_id
         LEFT JOIN mitglieder_excel_ids x ON x.mitglied_id = m.id AND x.wehr_id = m.wehr_id
         WHERE m.wehr_id = ?
         ORDER BY m.id
-    """, (wehr["id"],))
+    """ + sperre, (wehr["id"],))
     mitglieder = cursor.fetchall()
     db_execute(cursor, """
         SELECT id, bezeichnung_maennlich, bezeichnung_weiblich
@@ -1824,9 +1827,10 @@ def plane_mitglieder_import(cursor, wehr, eintraege):
     namen = {}
     for m in mitglieder:
         namen.setdefault((m["vorname"].strip().casefold(), m["nachname"].strip().casefold()), []).append(m)
-    belegte_spinde = {
-        str(m["spindnummer"]).strip().casefold() for m in mitglieder if m["spindnummer"]
-    }
+    belegte_spinde = {}
+    for m in mitglieder:
+        if m["spindnummer"]:
+            belegte_spinde.setdefault(str(m["spindnummer"]).strip().casefold(), set()).add(m["id"])
     spindanzahl = Counter(e["spind"].casefold() for e in eintraege if e["spind"])
     namensanzahl = Counter(
         (e["vorname"].casefold(), e["nachname"].casefold()) for e in eintraege if not e["frei"]
@@ -1847,6 +1851,7 @@ def plane_mitglieder_import(cursor, wehr, eintraege):
             fehler = True
 
         mitglied = ids.get(e["externe_id"])
+        zuordnung_offen = False
         aktion = "Spind erfassen" if e["frei"] else "Mitglied anlegen"
         if e["frei"]:
             if spind in belegte_spinde:
@@ -1854,19 +1859,21 @@ def plane_mitglieder_import(cursor, wehr, eintraege):
         else:
             if not mitglied and name in namen:
                 treffer = namen[name]
-                if len(treffer) == 1 and (not treffer[0]["externe_id"] or not e["externe_id"]) and (
-                    not spind or str(treffer[0]["spindnummer"] or "").strip().casefold() == spind
-                ):
+                if len(treffer) == 1 and (not treffer[0]["externe_id"] or not e["externe_id"]):
                     mitglied = treffer[0]
+                    vorhandener_spind = str(mitglied["spindnummer"] or "").strip().casefold()
+                    zuordnung_offen = bool(spind and spind != vorhandener_spind)
+                    if zuordnung_offen:
+                        hinweise.append("Gleicher Name mit abweichender Spindnummer. Bitte eine Aktion wählen")
                 else:
-                    hinweise.append("Name bereits vorhanden. Zuordnung bitte prüfen")
+                    hinweise.append("Name bereits vorhanden. Keine eindeutige Zuordnung")
                     fehler = True
             if mitglied:
                 aktion = "Externe ID ergänzen" if e["externe_id"] and not mitglied["externe_id"] else "Vorhandenes Mitglied beibehalten"
                 if e["dienstgrad"] and (grad_id is None or grad_id != mitglied["dienstgrad_id"]):
-                    hinweise.append("Dienstgrad aus Excel weicht ab. Vorhandener Dienstgrad bleibt erhalten")
+                    hinweise.append("Dienstgrad aus Excel weicht ab. Vorhandener Dienstgrad bleibt ohne Auswahl erhalten")
                 if spind and str(mitglied["spindnummer"] or "").strip().casefold() != spind:
-                    hinweise.append("Spind aus Excel weicht ab. Vorhandener Spind bleibt erhalten")
+                    hinweise.append("Spind aus Excel weicht ab. Vorhandener Spind bleibt ohne Auswahl erhalten")
             else:
                 if spind in belegte_spinde:
                     hinweise.append("Spind ist bereits belegt")
@@ -1877,7 +1884,29 @@ def plane_mitglieder_import(cursor, wehr, eintraege):
                 if e["dienstgrad"] and grad_id is None:
                     hinweise.append("Dienstgrad konnte nicht eindeutig zugeordnet werden")
 
+        bestand = None
+        if mitglied:
+            bestand = {
+                "name": f'{mitglied["vorname"]} {mitglied["nachname"]}',
+                "spind": mitglied["spindnummer"] or "",
+                "dienstgrad": dienstgrad_fuer_mitglied(
+                    mitglied, (mitglied["geschlecht"] or "").strip().lower()
+                ),
+                "dienstgrad_id": mitglied["dienstgrad_id"],
+                "aktiv": bool(mitglied["aktiv"]),
+                "hat_externe_id": bool(mitglied["externe_id"]),
+            }
+        spind_belegt = bool(belegte_spinde.get(spind, set()) - {mitglied["id"] if mitglied else None})
+        abweichend = bestand and (
+            zuordnung_offen
+            or (e["dienstgrad"] and grad_id != bestand["dienstgrad_id"])
+            or (spind and spind != str(bestand["spind"]).strip().casefold())
+        )
         plan.append({
+            "bestand": bestand,
+            "wahl": bool(fehler or abweichend),
+            "wahl_noetig": fehler or zuordnung_offen,
+            "spind_belegt": spind_belegt,
             "aktion": aktion,
             "fehler": fehler,
             "hinweise": hinweise,
@@ -1887,13 +1916,96 @@ def plane_mitglieder_import(cursor, wehr, eintraege):
     return plan
 
 
+def waehle_importaktionen(eintraege, plan, formular):
+    betroffene_mitglieder = set()
+    for eintrag, schritt in zip(eintraege, plan, strict=True):
+        zeile = eintrag["zeile"]
+        auswahl = formular.get(f"konflikt_{zeile}", "")
+        if not schritt["wahl"]:
+            auswahl = ""
+        if auswahl == "behalten":
+            schritt["aktion"] = "Überspringen"
+            continue
+        if schritt["fehler"] or (schritt["wahl_noetig"] and not auswahl):
+            raise ValueError(f"Bitte löse den Konflikt in Excel-Zeile {zeile} oder überspringe die Zeile.")
+        if auswahl and auswahl not in ("aktualisieren", "ersetzen"):
+            raise ValueError(f"Ungültige Auswahl in Excel-Zeile {zeile}.")
+        if auswahl:
+            bestand = schritt["bestand"]
+            if not bestand or not bestand["aktiv"]:
+                raise ValueError(f"Excel-Zeile {zeile}: Das Mitglied kann hier nur beibehalten werden.")
+            schritt["spind_aendern"] = formular.get(f"spind_{zeile}") == "1"
+            schritt["grad_aendern"] = formular.get(f"grad_{zeile}") == "1"
+            if schritt["spind_belegt"] and (auswahl == "ersetzen" or schritt["spind_aendern"]):
+                raise ValueError(f"Excel-Zeile {zeile}: Der gewünschte Spind ist bereits belegt.")
+            if auswahl == "ersetzen":
+                if formular.get(f"ersetzen_{zeile}") != "1":
+                    raise ValueError(f"Excel-Zeile {zeile}: Bitte bestätige das Löschen des bisherigen Mitglieds.")
+                schritt["aktion"] = "Ersetzen"
+            else:
+                if schritt["spind_aendern"] and not eintrag["spind"]:
+                    raise ValueError(f"Excel-Zeile {zeile}: Die Datei enthält keine Spindnummer.")
+                if schritt["grad_aendern"] and not schritt["dienstgrad_id"]:
+                    raise ValueError(f"Excel-Zeile {zeile}: Der Dienstgrad ist nicht eindeutig zugeordnet.")
+                schritt["aktion"] = "Aktualisieren"
+
+        mitglied_id = schritt["mitglied_id"]
+        if mitglied_id:
+            if mitglied_id in betroffene_mitglieder:
+                raise ValueError(f"Excel-Zeile {zeile}: Dieses Mitglied wurde bereits einer Zeile zugeordnet.")
+            betroffene_mitglieder.add(mitglied_id)
+
+
+def loesche_mitglied_fuer_excel(cursor, wehr_id, mitglied_id):
+    # Leere Ausgabeeinträge entfernen, inventarisierte Kleidung zurückbuchen.
+    db_execute(cursor, """
+        DELETE FROM kleidung
+        WHERE wehr_id = ? AND mitglied_id = ? AND aktiv = TRUE AND status = 'Ausgegeben'
+          AND groesse IS NULL AND hersteller IS NULL AND interne_nummer IS NULL
+          AND barcode IS NULL AND bemerkung IS NULL AND waschzaehler = 0
+          AND NOT EXISTS (SELECT 1 FROM waesche_historie h WHERE h.kleidung_id = kleidung.id)
+    """, (wehr_id, mitglied_id))
+    db_execute(cursor, """
+        UPDATE kleidung
+        SET mitglied_id = NULL,
+            status = CASE WHEN status = 'Ausgegeben' AND aktiv = TRUE THEN 'Verfügbar' ELSE status END
+        WHERE wehr_id = ? AND mitglied_id = ?
+    """, (wehr_id, mitglied_id))
+    db_execute(cursor, "DELETE FROM dienstgradabzeichen_zuordnung WHERE mitglied_id = ?", (mitglied_id,))
+    db_execute(cursor, "DELETE FROM mitglieder_excel_ids WHERE wehr_id = ? AND mitglied_id = ?", (wehr_id, mitglied_id))
+    db_execute(cursor, "DELETE FROM mitglieder WHERE wehr_id = ? AND id = ?", (wehr_id, mitglied_id))
+
+
 def speichere_mitglieder_import(cursor, wehr_id, eintraege, plan):
     neu = 0
+    aktualisiert = 0
+    ersetzt = 0
     ids = 0
     spinde = 0
     for e, schritt in zip(eintraege, plan, strict=True):
         mitglied_id = schritt["mitglied_id"]
-        if schritt["aktion"] == "Mitglied anlegen":
+        aktion = schritt["aktion"]
+        if aktion == "Überspringen":
+            continue
+        externe_id = e["externe_id"]
+        if aktion == "Ersetzen":
+            if not externe_id:
+                db_execute(cursor, "SELECT externe_id FROM mitglieder_excel_ids WHERE mitglied_id = ?", (mitglied_id,))
+                bisher = cursor.fetchone()
+                externe_id = bisher["externe_id"] if bisher else ""
+            loesche_mitglied_fuer_excel(cursor, wehr_id, mitglied_id)
+            ersetzt += 1
+        if aktion == "Aktualisieren":
+            if schritt["spind_aendern"]:
+                db_execute(cursor, "UPDATE mitglieder SET spindnummer = ? WHERE id = ? AND wehr_id = ?",
+                           (e["spind"], mitglied_id, wehr_id))
+            if schritt["grad_aendern"] and schritt["dienstgrad_id"] != schritt["bestand"]["dienstgrad_id"]:
+                db_execute(cursor, "DELETE FROM dienstgradabzeichen_zuordnung WHERE mitglied_id = ?", (mitglied_id,))
+                db_execute(cursor, "UPDATE mitglieder SET dienstgrad_id = ? WHERE id = ? AND wehr_id = ?",
+                           (schritt["dienstgrad_id"], mitglied_id, wehr_id))
+            aktualisiert += 1
+
+        if aktion in ("Mitglied anlegen", "Ersetzen"):
             db_execute(cursor, """
                 INSERT INTO mitglieder
                     (wehr_id, vorname, nachname, geschlecht, spindnummer, dienstgrad_id, aktiv, bemerkung)
@@ -1902,16 +2014,21 @@ def speichere_mitglieder_import(cursor, wehr_id, eintraege, plan):
             """, (wehr_id, e["vorname"], e["nachname"], e["geschlecht"] or None,
                   e["spind"] or None, schritt["dienstgrad_id"]))
             mitglied_id = cursor.fetchone()["id"]
-            neu += 1
+            neu += aktion == "Mitglied anlegen"
 
-        if e["externe_id"] and schritt["aktion"] in ("Mitglied anlegen", "Externe ID ergänzen"):
+        if externe_id and (
+            aktion in ("Mitglied anlegen", "Ersetzen", "Externe ID ergänzen")
+            or (aktion == "Aktualisieren" and not schritt["bestand"]["hat_externe_id"])
+        ):
             db_execute(cursor, """
                 INSERT INTO mitglieder_excel_ids (wehr_id, externe_id, mitglied_id)
                 VALUES (?, ?, ?)
-            """, (wehr_id, e["externe_id"], mitglied_id))
+            """, (wehr_id, externe_id, mitglied_id))
             ids += 1
 
-        if e["spind"] and schritt["aktion"] in ("Mitglied anlegen", "Spind erfassen"):
+        if e["spind"] and (
+            aktion in ("Mitglied anlegen", "Spind erfassen", "Ersetzen") or schritt.get("spind_aendern")
+        ):
             db_execute(cursor, """
                 INSERT INTO wehr_spinde (wehr_id, nummer)
                 VALUES (?, ?)
@@ -1919,7 +2036,8 @@ def speichere_mitglieder_import(cursor, wehr_id, eintraege, plan):
             """, (wehr_id, e["spind"]))
             spinde += cursor.rowcount
 
-    return f"{neu} Mitglieder angelegt, {ids} externe IDs zugeordnet, {spinde} Spinde erfasst."
+    return (f"{neu} Mitglieder angelegt, {aktualisiert} aktualisiert, {ersetzt} ersetzt, "
+            f"{ids} externe IDs zugeordnet, {spinde} Spinde erfasst.")
 
 
 @app.route("/mitglieder/excel", methods=["GET", "POST"])
@@ -1957,9 +2075,12 @@ def mitglieder_excel():
                 if not gespeichert:
                     raise ValueError("Die Vorschau ist abgelaufen. Bitte die Datei erneut auswählen.")
                 eintraege, alter_plan = json.loads(gespeichert["daten"])
-                plan = plane_mitglieder_import(cursor, wehr, eintraege)
-                if plan != alter_plan or any(schritt["fehler"] for schritt in plan):
+                plan = plane_mitglieder_import(cursor, wehr, eintraege, sperren=True)
+                if plan != alter_plan:
                     raise ValueError("Die Daten haben sich geändert. Bitte eine neue Vorschau erstellen.")
+                token = request.form.get("vorschau_token")
+                vorschau = [dict(e, **p) for e, p in zip(eintraege, plan, strict=True)]
+                waehle_importaktionen(eintraege, plan, request.form)
                 ergebnis = speichere_mitglieder_import(cursor, wehr_id, eintraege, plan)
                 db_execute(cursor, "DELETE FROM mitglieder_excel_vorschauen WHERE token = ?",
                            (request.form.get("vorschau_token"),))
@@ -1972,18 +2093,13 @@ def mitglieder_excel():
                 raise ValueError("Bitte eine Excel-Datei im Format .xlsx auswählen.")
             eintraege = lies_mitglieder_excel(datei)
             plan = plane_mitglieder_import(cursor, wehr, eintraege)
-            vorschau = eintraege
-            for eintrag, schritt in zip(vorschau, plan, strict=True):
-                eintrag["aktion"] = schritt["aktion"]
-            if not any(schritt["fehler"] for schritt in plan):
-                token = token_urlsafe(24)
-                db_execute(cursor, """
-                    INSERT INTO mitglieder_excel_vorschauen (token, benutzer_id, wehr_id, ablauf, daten)
-                    VALUES (?, ?, ?, ?, ?)
-                """, (token, current_user.id, wehr_id, jetzt + 1800, json.dumps((eintraege, plan))))
+            token = token_urlsafe(24)
+            db_execute(cursor, """
+                INSERT INTO mitglieder_excel_vorschauen (token, benutzer_id, wehr_id, ablauf, daten)
+                VALUES (?, ?, ?, ?, ?)
+            """, (token, current_user.id, wehr_id, jetzt + 1800, json.dumps((eintraege, plan))))
             verbindung.commit()
-            for eintrag, schritt in zip(vorschau, plan, strict=True):
-                eintrag["hinweise"] = schritt["hinweise"]
+            vorschau = [dict(e, **p) for e, p in zip(eintraege, plan, strict=True)]
         except ValueError as meldung_fehler:
             verbindung.rollback()
             fehler = str(meldung_fehler)
@@ -2005,136 +2121,11 @@ def mitglieder_excel():
     ), 400 if fehler else 200
 
 
-@app.route("/mitglieder/neu", methods=["GET", "POST"])
+@app.route("/mitglieder/neu")
 @kleiderkammer_required
 def mitglied_neu():
-    aktive_wehr = get_aktive_wehr_id()
+    return redirect(url_for("mitglieder_excel"))
 
-    if current_user.role == "admin":
-        wehren = lade_alle_wehren()
-    else:
-        wehren = []
-
-    if request.method == "POST":
-        vorname = request.form.get("vorname", "").strip()
-        nachname = request.form.get("nachname", "").strip()
-        spindnummer = request.form.get("spindnummer", "").strip()
-        bemerkung = request.form.get("bemerkung", "").strip()
-
-        if current_user.role == "admin":
-            wehr_id = request.form.get("wehr_id") or aktive_wehr
-
-            if not wehr_id:
-                flash("Bitte eine Wehr auswählen.", "danger")
-                return redirect(url_for("mitglied_neu"))
-        else:
-            wehr_id = current_user.wehr_id
-
-        if not vorname or not nachname:
-            flash("Vorname und Nachname sind Pflichtfelder.", "danger")
-            return redirect(url_for("mitglied_neu"))
-
-        verbindung = hole_db_verbindung()
-        cursor = verbindung.cursor()
-
-        try:
-            # -------------------------------------------------
-            # Mitglied anlegen
-            # -------------------------------------------------
-            db_execute(cursor, """
-                INSERT INTO mitglieder (
-                    wehr_id,
-                    vorname,
-                    nachname,
-                    spindnummer,
-                    aktiv,
-                    bemerkung
-                )
-                VALUES (?, ?, ?, ?, TRUE, ?)
-            """, (
-                wehr_id,
-                vorname,
-                nachname,
-                spindnummer or None,
-                bemerkung
-            ))
-
-            # ID des neu angelegten Mitglieds ermitteln
-            if USING_POSTGRES:
-                db_execute(cursor, "SELECT LASTVAL() AS id")
-                mitglied_id = cursor.fetchone()["id"]
-            else:
-                mitglied_id = cursor.lastrowid
-
-            # -------------------------------------------------
-            # Standardkleidung der ausgewählten Wehr laden
-            # -------------------------------------------------
-            db_execute(cursor, """
-                SELECT
-                    ka.id
-                FROM wehr_kleidungsstandard wks
-
-                JOIN kleidungsarten ka
-                    ON wks.kleidungsart_id = ka.id
-
-                WHERE wks.wehr_id = ?
-                  AND ka.aktiv = TRUE
-
-                ORDER BY
-                    ka.bereich ASC,
-                    ka.sortierung ASC,
-                    ka.bezeichnung ASC
-            """, (wehr_id,))
-
-            standard_kleidungsarten = cursor.fetchall()
-
-            # -------------------------------------------------
-            # Standardkleidung dem neuen Mitglied zuordnen
-            # -------------------------------------------------
-            for kleidungsart in standard_kleidungsarten:
-                db_execute(cursor, """
-                    INSERT INTO kleidung (
-                        wehr_id,
-                        kleidungsart_id,
-                        mitglied_id,
-                        status,
-                        waschzaehler,
-                        aktiv
-                    )
-                    VALUES (?, ?, ?, 'Ausgegeben', 0, TRUE)
-                """, (
-                    wehr_id,
-                    kleidungsart["id"],
-                    mitglied_id
-                ))
-
-            verbindung.commit()
-
-            flash(
-                f"Mitglied {vorname} {nachname} wurde mit der Standardkleidung der Wehr angelegt.",
-                "success"
-            )
-
-            return redirect(url_for("mitglieder"))
-
-        except Exception as e:
-            verbindung.rollback()
-
-            print("FEHLER mitglied_neu:", e)
-
-            flash(
-                f"Mitglied konnte nicht angelegt werden: {e}",
-                "danger"
-            )
-
-        finally:
-            verbindung.close()
-
-    return render_template(
-        "mitglied_neu.html",
-        wehren=wehren,
-        aktive_wehr=aktive_wehr
-    )
 
 def abzeichen_stueckzahl(paarzahl):
     paarzahl = paarzahl.strip()
@@ -3591,19 +3582,11 @@ def kleidung_aus_waesche_zurueck(id):
         )
         return redirect(url_for("kleidung"))
 
-    if not kleidungsstueck["mitglied_id"]:
-        verbindung.close()
-        flash(
-            "Für dieses Kleidungsstück fehlt die Mitgliedszuordnung.",
-            "danger"
-        )
-        return redirect(url_for("kleidung"))
-
     if request.method == "POST":
         try:
             db_execute(cursor, """
                 UPDATE kleidung
-                SET status = 'Ausgegeben',
+                SET status = CASE WHEN mitglied_id IS NULL THEN 'Verfügbar' ELSE 'Ausgegeben' END,
                     waschzaehler = waschzaehler + 1
                 WHERE id = ?
                   AND wehr_id = ?
@@ -3634,6 +3617,9 @@ def kleidung_aus_waesche_zurueck(id):
                 "Der Waschzähler wurde erhöht.",
                 "success"
             )
+
+            if not kleidungsstueck["mitglied_id"]:
+                return redirect(url_for("kleidung"))
 
             return redirect(url_for(
                 "mitglied_detail",
