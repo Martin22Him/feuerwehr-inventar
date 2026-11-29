@@ -1,8 +1,12 @@
 import os
 import sqlite3
+from collections import Counter
 from datetime import datetime
 from functools import wraps
+from io import BytesIO
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile, ZipFile
 
 import pandas as pd
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
@@ -15,6 +19,8 @@ from flask_login import (
     logout_user,
 )
 from flask_wtf import FlaskForm, CSRFProtect
+from openpyxl import load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
 from werkzeug.security import check_password_hash
 from wtforms import PasswordField, StringField, SubmitField
 from wtforms.validators import DataRequired
@@ -1649,6 +1655,120 @@ def mitglieder():
         mitglieder=mitglieder_liste,
         suche=suche
     )
+
+MITGLIEDER_EXCEL_SPALTEN = (
+    ("ID", "Externe Mitglieder-ID. Als Text formatieren, falls sie führende Nullen enthält. Darf leer bleiben."),
+    ("Nachname", "Pflichtfeld bei Mitgliedern."),
+    ("Vorname", "Pflichtfeld bei Mitgliedern."),
+    ("Geschlecht", "Optional, zum Beispiel Frau oder Mann."),
+    ("Spind-Nr.", "Optional bei Mitgliedern. Für einen freien Spind nur diese Spalte ausfüllen."),
+    ("Dienstgrad FF", "Optional. Der Export darf ein Datum in Klammern enthalten."),
+    ("Wehr", "Optional. Hier kann der Name der Wehr stehen."),
+    ("Abteilung", "Optional, zum Beispiel Aktive Abteilung."),
+)
+
+
+def lies_mitglieder_excel(datei):
+    # Komprimierte und entpackte Größe begrenzen, bevor Excel-Daten gelesen werden.
+    inhalt = datei.stream.read(4 * 1024**2 + 1)
+    if len(inhalt) > 4 * 1024**2:
+        raise ValueError("Die Excel-Datei darf höchstens 4 MB groß sein.")
+
+    quelle = BytesIO(inhalt)
+    try:
+        with ZipFile(quelle) as archiv:
+            if sum(eintrag.file_size for eintrag in archiv.infolist()) > 32 * 1024**2:
+                raise ValueError("Die entpackte Excel-Datei ist zu groß.")
+        blattmappe = load_workbook(quelle, read_only=True, data_only=True, keep_links=False)
+    except (BadZipFile, InvalidFileException, KeyError, OSError, ParseError) as fehler:
+        raise ValueError("Die Datei konnte nicht als Excel-Arbeitsmappe geöffnet werden.") from fehler
+
+    try:
+        erwartet = tuple(spalte.casefold() for spalte, _ in MITGLIEDER_EXCEL_SPALTEN)
+        blatt = blattmappe["Allgemeine Daten"] if "Allgemeine Daten" in blattmappe.sheetnames else blattmappe.worksheets[0]
+        zeilen = blatt.iter_rows(max_col=len(erwartet), values_only=True)
+        kopfzeile = next(zeilen, ())
+        def normalisieren(zeile):
+            return tuple(str(wert).strip().casefold() if wert is not None else "" for wert in zeile)
+
+        nummer = 1
+        if normalisieren(kopfzeile) != erwartet:
+            kopfzeile = next(zeilen, ())
+            nummer = 2
+        if normalisieren(kopfzeile) != erwartet:
+            raise ValueError("Die Spaltenüberschriften in Zeile 1 oder 2 entsprechen nicht der Anleitung.")
+
+        eintraege = []
+        erste_datenzeile = nummer + 1
+        for nummer, zeile in enumerate(zeilen, start=erste_datenzeile):
+            if nummer - erste_datenzeile >= 5000:
+                raise ValueError("Die Vorschau kann bis zu 5.000 Datenzeilen einlesen.")
+            werte = tuple(str(wert).strip() if wert is not None else "" for wert in zeile)
+            if not any(werte):
+                continue
+
+            externe_id, nachname, vorname, geschlecht, spind, dienstgrad, wehr, abteilung = werte
+            frei = bool(spind and not any(werte[:4] + werte[5:]))
+            hinweise = []
+            if not frei:
+                if not vorname or not nachname:
+                    hinweise.append("Vorname oder Nachname fehlt")
+                if not externe_id:
+                    hinweise.append("Ohne externe ID")
+
+            eintraege.append({
+                "zeile": nummer,
+                "name": "Freier Spind" if frei else f"{vorname} {nachname}".strip(),
+                "spind": spind,
+                "dienstgrad": dienstgrad,
+                "geschlecht": geschlecht,
+                "wehr": wehr,
+                "abteilung": abteilung,
+                "externe_id": externe_id,
+                "frei": frei,
+                "hinweise": hinweise,
+            })
+    except (ParseError, KeyError, IndexError, TypeError) as fehler:
+        raise ValueError("Die Daten im Excel-Blatt konnten nicht gelesen werden.") from fehler
+    finally:
+        blattmappe.close()
+
+    if not eintraege:
+        raise ValueError("Die Datei enthält keine Mitglieder oder freien Spinde.")
+
+    ids = Counter(eintrag["externe_id"] for eintrag in eintraege if eintrag["externe_id"])
+    spinde = Counter((eintrag["wehr"].casefold(), eintrag["spind"].casefold()) for eintrag in eintraege if eintrag["spind"])
+    for eintrag in eintraege:
+        if ids[eintrag.pop("externe_id")] > 1:
+            eintrag["hinweise"].append("Externe ID mehrfach vorhanden")
+        if spinde[(eintrag["wehr"].casefold(), eintrag["spind"].casefold())] > 1:
+            eintrag["hinweise"].append("Spindnummer mehrfach vorhanden")
+
+    return eintraege
+
+
+@app.route("/mitglieder/excel", methods=["GET", "POST"])
+@kleiderkammer_required
+def mitglieder_excel():
+    vorschau = None
+    fehler = None
+    if request.method == "POST":
+        datei = request.files.get("excel_datei")
+        if not datei or not datei.filename.lower().endswith(".xlsx"):
+            fehler = "Bitte eine Excel-Datei im Format .xlsx auswählen."
+        else:
+            try:
+                vorschau = lies_mitglieder_excel(datei)
+            except ValueError as meldung:
+                fehler = str(meldung)
+
+    return render_template(
+        "mitglieder_excel.html",
+        spalten=MITGLIEDER_EXCEL_SPALTEN,
+        vorschau=vorschau,
+        fehler=fehler,
+    ), 400 if fehler else 200
+
 
 @app.route("/mitglieder/neu", methods=["GET", "POST"])
 @kleiderkammer_required

@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+
+{% block title %}Mitglieder aus Excel{% endblock %}
+
+{% block content %}
+<style>
+    .excel-upload {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: end;
+        gap: 12px;
+    }
+
+    .excel-upload label {
+        display: grid;
+        gap: 6px;
+        font-weight: 600;
+    }
+
+    .excel-upload input {
+        max-width: 100%;
+    }
+
+    .excel-upload button {
+        margin: 0;
+        cursor: pointer;
+    }
+
+    .excel-fehler {
+        padding: 10px 12px;
+        border-inline-start: 4px solid #a12026;
+        background: #fff0f1;
+        color: #80171c;
+    }
+
+    .excel-spalten {
+        padding-inline-start: 26px;
+        line-height: 1.6;
+    }
+
+    .excel-tabelle {
+        overflow-x: auto;
+    }
+</style>
+
+<section class="box">
+    <a href="{{ url_for('mitglieder') }}">← Zurück zu den Mitgliedern</a>
+    <h1>Mitglieder aus Excel</h1>
+    <p>Wähle eine .xlsx-Datei aus, um die Mitglieder und freien Spinde zu prüfen. Die Vorschau speichert keine Daten.</p>
+    {% if fehler %}
+        <p class="excel-fehler" role="alert">{{ fehler }}</p>
+    {% endif %}
+    <form class="excel-upload" method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="excel-datei">
+            Excel-Datei (max. 4 MB)
+            <input id="excel-datei" type="file" name="excel_datei" accept=".xlsx" required>
+        </label>
+        <button class="nav-button" type="submit">Vorschau anzeigen</button>
+    </form>
+</section>
+
+{% if vorschau %}
+<section class="box" aria-labelledby="excel-vorschau">
+    <h2 id="excel-vorschau">Vorschau</h2>
+    {% set freie_spinde = vorschau|selectattr('frei')|list|length %}
+    <p>{{ vorschau|length - freie_spinde }} Personenzeilen · {{ freie_spinde }} freie Spinde</p>
+    <div class="excel-tabelle">
+        <table class="inventar-tabelle">
+            <thead>
+                <tr>
+                    <th scope="col">Excel-Zeile</th>
+                    <th scope="col">Mitglied</th>
+                    <th scope="col">Spind</th>
+                    <th scope="col">Geschlecht</th>
+                    <th scope="col">Dienstgrad</th>
+                    <th scope="col">Wehr</th>
+                    <th scope="col">Abteilung</th>
+                    <th scope="col">Hinweise</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for eintrag in vorschau %}
+                <tr>
+                    <td>{{ eintrag.zeile }}</td>
+                    <td>{{ eintrag.name or '–' }}</td>
+                    <td>{{ eintrag.spind or '–' }}</td>
+                    <td>{{ eintrag.geschlecht or '–' }}</td>
+                    <td>{{ eintrag.dienstgrad or '–' }}</td>
+                    <td>{{ eintrag.wehr or '–' }}</td>
+                    <td>{{ eintrag.abteilung or '–' }}</td>
+                    <td>{{ eintrag.hinweise|join(' · ') or '–' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endif %}
+
+<section class="box" aria-labelledby="excel-aufbau">
+    <h2 id="excel-aufbau">So muss die Excel-Datei aufgebaut sein</h2>
+    <p>Die Spalten beginnen bei A. Setze die Überschriften in Zeile 1 oder, wie im Personen-Export, in Zeile 2 unter die Titelzeile. Die Daten beginnen direkt darunter.</p>
+    <ol class="excel-spalten" type="A">
+        {% for spalte, erklaerung in spalten %}
+        <li><strong>{{ spalte }}</strong> – {{ erklaerung }}</li>
+        {% endfor %}
+    </ol>
+    <p>Auch bei optionalen Angaben bleiben die Spaltenüberschriften stehen. Pro Mitglied oder freiem Spind verwendest du eine Zeile.</p>
+</section>
+{% endblock %}
