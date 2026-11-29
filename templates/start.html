@@ -4,28 +4,97 @@
 
 {% block content %}
 
+<style>
+    .start-bereiche {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+        gap: 16px;
+        margin-bottom: 20px;
+    }
+
+    .start-karte {
+        display: flex;
+        flex-direction: column;
+        padding: 20px;
+        border: 1px solid #d5dfeb;
+        border-top: 3px solid #4c6fae;
+        border-radius: 10px;
+        background: #fff;
+        box-shadow: 0 2px 6px rgba(31, 45, 61, 0.06);
+    }
+
+    .start-karte h3 {
+        margin: 0 0 8px;
+        color: #243f6b;
+    }
+
+    .start-karte p {
+        margin: 0 0 18px;
+        color: #435267;
+        line-height: 1.5;
+    }
+
+    .start-karte-links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: auto;
+    }
+
+    .start-karte-links a {
+        padding: 8px 11px;
+        border: 1px solid #c6d4e6;
+        border-radius: 6px;
+        background: #f1f5fa;
+        color: #243f6b;
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .start-karte-links .start-hauptlink {
+        background: #31558a;
+        border-color: #31558a;
+        color: #fff;
+    }
+
+    .start-karte-links a:hover {
+        text-decoration: underline;
+    }
+
+    .start-karte-links a:focus-visible {
+        outline: 2px solid #31558a;
+        outline-offset: 2px;
+    }
+</style>
+
 <h2>Startseite</h2>
 
-{% if kleiderkammer_zugriff %}
-<section class="box" aria-labelledby="start-kleiderkammer">
-    <h3 id="start-kleiderkammer">Kleiderkammer</h3>
-    <div style="display:flex; gap:10px; flex-wrap:wrap;">
-        <a href="{{ url_for('kleidung') }}" class="nav-button">Kleidung</a>
-        <a href="{{ url_for('mitglieder') }}" class="nav-button">Mitglieder</a>
-        <a href="{{ url_for('dienstgradabzeichen') }}" class="nav-button">Dienstgradabzeichen</a>
-    </div>
-</section>
-{% endif %}
+{% if kleiderkammer_zugriff or geraete_bearbeiten %}
+<div class="start-bereiche">
+    {% if kleiderkammer_zugriff %}
+    <section class="start-karte" aria-labelledby="start-kleiderkammer">
+        <h3 id="start-kleiderkammer">Kleiderkammer</h3>
+        <p>Hier verwaltest du den Kleidungsbestand, ordnest Mitgliedern Kleidung zu und erfasst die Ausgabe von Dienstgradabzeichen.</p>
+        <div class="start-karte-links">
+            <a href="{{ url_for('kleidung') }}" class="start-hauptlink">Kleidungsbestand</a>
+            <a href="{{ url_for('mitglieder') }}">Mitglieder</a>
+            <a href="{{ url_for('dienstgradabzeichen') }}">Dienstgradabzeichen</a>
+        </div>
+    </section>
+    {% endif %}
 
-{% if geraete_bearbeiten %}
-<section class="box" aria-labelledby="start-geraete">
-    <h3 id="start-geraete">Geräte &amp; Fahrzeuge</h3>
-    <div style="display:flex; gap:10px; flex-wrap:wrap;">
-        <a href="{{ url_for('geraete') }}" class="nav-button">Gerätschaften</a>
-        <a href="{{ url_for('geraet_neu') }}" class="nav-button">Gerät hinzufügen</a>
-        <a href="{{ url_for('fahrzeuge_verwalten') }}" class="nav-button">Fahrzeuge verwalten</a>
-    </div>
-</section>
+    {% if geraete_bearbeiten %}
+    <section class="start-karte" aria-labelledby="start-geraete">
+        <h3 id="start-geraete">Geräte &amp; Fahrzeuge</h3>
+        <p>Hier findest du die Gerätschaften auf den Fahrzeugen und im Lager, erfasst neue Geräte und verwaltest die Fahrzeuge deiner Wehr.</p>
+        <div class="start-karte-links">
+            <a href="{{ url_for('geraete') }}" class="start-hauptlink">Geräteübersicht</a>
+            <a href="{{ url_for('geraet_neu') }}">Gerät hinzufügen</a>
+            <a href="{{ url_for('fahrzeuge_verwalten') }}">Fahrzeuge verwalten</a>
+        </div>
+    </section>
+    {% endif %}
+</div>
 {% endif %}
 
 {% if pruefungen_ansehen %}
