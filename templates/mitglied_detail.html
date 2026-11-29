@@ -17,6 +17,31 @@
         line-height: 1.7;
     }
 
+    .mitglied-abzeichen {
+        display: block;
+        width: 72px;
+        max-height: 72px;
+        object-fit: contain;
+        margin-top: 8px;
+    }
+
+    .dienstgrad-form {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        gap: 12px;
+        margin-top: 16px;
+    }
+
+    .dienstgrad-form label {
+        display: grid;
+        gap: 4px;
+    }
+
+    .dienstgrad-form input[type="number"] {
+        width: 100px;
+    }
+
     .dienstgrad-box {
         border: 1px solid #ddd;
         border-radius: 8px;
@@ -206,6 +231,11 @@
 
         <h2>Dienstgrad</h2>
 
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+            <p role="{{ 'alert' if category == 'danger' else 'status' }}">{{ message }}</p>
+        {% endfor %}
+        {% set anzahl = dienstgradabzeichen["anzahl_mitglied"] if dienstgradabzeichen else 0 %}
+
         {% if mitglied["dienstgrad_id"] %}
 
             <div class="dienstgrad-daten">
@@ -216,6 +246,11 @@
 
                 <div>
                     {{ dienstgrad_bezeichnung }}
+                    {% if mitglied["bild_datei"] %}
+                        <img class="mitglied-abzeichen"
+                             src="{{ url_for('static', filename='dienstgradabzeichen/' ~ mitglied['bild_datei']) }}"
+                             alt="Abzeichen für {{ dienstgrad_bezeichnung }}">
+                    {% endif %}
                 </div>
 
 
@@ -224,11 +259,7 @@
                 </div>
 
                 <div>
-                    {% if dienstgradabzeichen %}
-                        {{ dienstgradabzeichen["anzahl_mitglied"] }} Stück
-                    {% else %}
-                        0 Stück
-                    {% endif %}
+                    {{ (anzahl / 2)|string|replace('.', ',')|replace(',0', '') }} Paar
                 </div>
 
             </div>
@@ -239,6 +270,29 @@
                 Für dieses Mitglied ist noch kein Dienstgrad hinterlegt.
             </div>
 
+        {% endif %}
+
+        {% if kann_dienstgrad_bearbeiten and dienstgrade %}
+            <form class="dienstgrad-form" method="POST"
+                  action="{{ url_for('mitglied_dienstgrad_speichern', id=mitglied['id'], bereich=bereich) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="dienstgrad_id">Dienstgrad
+                    <select id="dienstgrad_id" name="dienstgrad_id" required>
+                        <option value="">Dienstgrad auswählen</option>
+                        {% set weiblich = (mitglied["geschlecht"] or "")|trim|lower in ["frau", "weiblich", "w"] %}
+                        {% for grad in dienstgrade %}
+                            <option value="{{ grad['id'] }}" {% if grad["id"] == mitglied["dienstgrad_id"] %}selected{% endif %}>
+                                {{ grad["bezeichnung_weiblich"] if weiblich else grad["bezeichnung_maennlich"] }}
+                            </option>
+                        {% endfor %}
+                    </select>
+                </label>
+                <label for="paare">Ausgegebene Paare
+                    <input id="paare" name="paare" type="number" min="0"
+                           step="{{ '0.5' if anzahl % 2 else '1' }}" value="{{ anzahl / 2 }}" required>
+                </label>
+                <button type="submit" class="nav-button">Dienstgrad und Ausgabe speichern</button>
+            </form>
         {% endif %}
 
     </div>

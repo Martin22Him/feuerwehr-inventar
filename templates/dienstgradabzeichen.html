@@ -144,7 +144,7 @@
             </h1>
 
             <div class="dienstgrad-hinweis">
-                Bestand und Ausgabe der Dienstgradabzeichen
+                Bestand und Ausgabe der Dienstgradabzeichen. Ein Paar entspricht zwei Stück.
             </div>
 
         </div>
@@ -162,6 +162,10 @@
 
 
     <form method="POST">
+
+        {% for category, message in get_flashed_messages(with_categories=true) %}
+            <p role="{{ 'alert' if category == 'danger' else 'status' }}">{{ message }}</p>
+        {% endfor %}
 
         <input
             type="hidden"
@@ -187,15 +191,15 @@
                         </th>
 
                         <th>
-                            Gesamtbestand
+                            Gesamtbestand (Paare)
                         </th>
 
                         <th>
-                            Ausgegeben
+                            Ausgegeben (Paare)
                         </th>
 
                         <th>
-                            Verfügbar
+                            Verfügbar (Paare)
                         </th>
 
                     </tr>
@@ -251,15 +255,15 @@
                                         type="number"
                                         name="bestand_{{ item['bestand_id'] }}"
                                         class="bestand-input"
-                                        value="{{ item['gesamtbestand'] }}"
+                                        value="{{ item['gesamtbestand'] / 2 }}"
                                         min="0"
-                                        step="1"
+                                        step="0.5"
                                     >
 
                                 {% else %}
 
                                     <span class="bestand-zahl">
-                                        {{ item["gesamtbestand"] }}
+                                        {{ (item["gesamtbestand"] / 2)|string|replace('.', ',')|replace(',0', '') }}
                                     </span>
 
                                 {% endif %}
@@ -270,7 +274,7 @@
                             <!-- Ausgegeben -->
                             <td>
 
-                                {{ item["ausgegeben"] }}
+                                {{ (item["ausgegeben"] / 2)|string|replace('.', ',')|replace(',0', '') }}
 
                             </td>
 
@@ -279,7 +283,7 @@
                             <td>
 
                                 <span class="verfuegbar">
-                                    {{ item["verfuegbar"] }}
+                                    {{ (item["verfuegbar"] / 2)|string|replace('.', ',')|replace(',0', '') }}
                                 </span>
 
                             </td>

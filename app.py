@@ -1,6 +1,7 @@
 import os
 import sqlite3
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from functools import wraps
 from pathlib import Path
 
@@ -1755,6 +1756,102 @@ def mitglied_neu():
         aktive_wehr=aktive_wehr
     )
 
+def abzeichen_stueckzahl(paarzahl):
+    try:
+        paare = Decimal(paarzahl.strip().replace(",", "."))
+        if not paare.is_finite() or not 0 <= paare <= Decimal("1073741823.5"):
+            raise ValueError
+        stueck = paare * 2
+        if stueck != int(stueck):
+            raise ValueError
+    except (InvalidOperation, ValueError):
+        raise ValueError("Bitte eine gültige Paarzahl eingeben. Ein Stück entspricht 0,5 Paar.") from None
+    return int(stueck)
+
+
+@app.route("/mitglieder/<int:id>/dienstgrad", methods=["POST"])
+@geraetewart_required
+def mitglied_dienstgrad_speichern(id):
+    aktive_wehr = get_aktive_wehr_id()
+    if not aktive_wehr and current_user.role != "admin":
+        abort(403)
+
+    verbindung = hole_db_verbindung()
+    cursor = verbindung.cursor()
+    sperre = " FOR UPDATE" if USING_POSTGRES else ""
+
+    try:
+        if not USING_POSTGRES:
+            cursor.execute("BEGIN IMMEDIATE")
+
+        wehr_filter = " AND wehr_id = ?" if aktive_wehr else ""
+        params = (id, aktive_wehr) if aktive_wehr else (id,)
+        db_execute(cursor, """
+            SELECT wehr_id, dienstgrad_id FROM mitglieder
+            WHERE id = ? AND aktiv = TRUE
+        """ + wehr_filter + sperre, params)
+        mitglied = cursor.fetchone()
+        if not mitglied:
+            abort(404)
+
+        dienstgrad_id = request.form.get("dienstgrad_id", type=int)
+        anzahl = abzeichen_stueckzahl(request.form.get("paare", ""))
+        wehr_id = mitglied["wehr_id"]
+
+        # Dieselben Bestandszeilen sperren wie beim Ändern des Gesamtbestands.
+        db_execute(cursor, """
+            SELECT id, dienstgrad_id, gesamtbestand
+            FROM dienstgradabzeichen_bestand
+            WHERE wehr_id = ?
+            ORDER BY id
+        """ + sperre, (wehr_id,))
+        bestaende = {row["dienstgrad_id"]: row for row in cursor.fetchall()}
+        bestand = bestaende.get(dienstgrad_id)
+
+        db_execute(cursor, """
+            SELECT id FROM dienstgrade WHERE id = ? AND aktiv = TRUE
+        """, (dienstgrad_id,))
+        if not cursor.fetchone():
+            raise ValueError("Bitte einen aktiven Dienstgrad auswählen.")
+        if anzahl and bestand is None:
+            raise ValueError("Für diesen Dienstgrad ist kein Abzeichenbestand der Wehr hinterlegt.")
+
+        if bestand is not None:
+            db_execute(cursor, """
+                SELECT
+                    COALESCE(SUM(CASE WHEN mitglied_id = ? THEN anzahl ELSE 0 END), 0) AS bisher,
+                    COALESCE(SUM(CASE WHEN mitglied_id <> ? THEN anzahl ELSE 0 END), 0) AS andere
+                FROM dienstgradabzeichen_zuordnung
+                WHERE bestand_id = ?
+            """, (id, id, bestand["id"]))
+            ausgabe = cursor.fetchone()
+            if anzahl % 2 and (dienstgrad_id != mitglied["dienstgrad_id"] or anzahl != ausgabe["bisher"]):
+                raise ValueError("Neue Abzeichen bitte in ganzen Paaren ausgeben.")
+            if anzahl and anzahl > bestand["gesamtbestand"] - ausgabe["andere"]:
+                raise ValueError("Der verfügbare Bestand reicht für diese Ausgabe nicht aus.")
+
+        db_execute(cursor, """
+            DELETE FROM dienstgradabzeichen_zuordnung
+            WHERE mitglied_id = ?
+              AND bestand_id IN (SELECT id FROM dienstgradabzeichen_bestand WHERE wehr_id = ?)
+        """, (id, wehr_id))
+        if anzahl:
+            db_execute(cursor, """
+                INSERT INTO dienstgradabzeichen_zuordnung (mitglied_id, bestand_id, anzahl)
+                VALUES (?, ?, ?)
+            """, (id, bestand["id"], anzahl))
+
+        db_execute(cursor, "UPDATE mitglieder SET dienstgrad_id = ? WHERE id = ?", (dienstgrad_id, id))
+        verbindung.commit()
+        flash("Dienstgrad und Abzeichenausgabe wurden gespeichert.", "success")
+    except ValueError as fehler:
+        flash(str(fehler), "danger")
+    finally:
+        verbindung.close()
+
+    return redirect(url_for("mitglied_detail", id=id, bereich=request.args.get("bereich")))
+
+
 @app.route("/mitglieder/<int:id>")
 @login_required
 def mitglied_detail(id):
@@ -1786,6 +1883,7 @@ def mitglied_detail(id):
                 d.bezeichnung_maennlich,
                 d.bezeichnung_weiblich,
                 d.sortierung AS dienstgrad_sortierung,
+                d.bild_datei,
 
                 w.name AS wehr_name
 
@@ -1819,6 +1917,7 @@ def mitglied_detail(id):
                 d.bezeichnung_maennlich,
                 d.bezeichnung_weiblich,
                 d.sortierung AS dienstgrad_sortierung,
+                d.bild_datei,
 
                 w.name AS wehr_name
 
@@ -1943,6 +2042,20 @@ def mitglied_detail(id):
 
     kleidung_liste = cursor.fetchall()
 
+    kann_dienstgrad_bearbeiten = mitglied["aktiv"] and (
+        current_user.role == "admin" or
+        (current_user.role == "geraetewart" and aktive_wehr == mitglied["wehr_id"])
+    )
+    dienstgrade = []
+    if kann_dienstgrad_bearbeiten:
+        db_execute(cursor, """
+            SELECT id, bezeichnung_maennlich, bezeichnung_weiblich
+            FROM dienstgrade
+            WHERE aktiv = TRUE
+            ORDER BY sortierung, id
+        """)
+        dienstgrade = cursor.fetchall()
+
     verbindung.close()
 
     return render_template(
@@ -1951,7 +2064,9 @@ def mitglied_detail(id):
         kleidung=kleidung_liste,
         bereich=bereich,
         dienstgrad_bezeichnung=dienstgrad_bezeichnung,
-        dienstgradabzeichen=dienstgradabzeichen
+        dienstgradabzeichen=dienstgradabzeichen,
+        dienstgrade=dienstgrade,
+        kann_dienstgrad_bearbeiten=kann_dienstgrad_bearbeiten,
     )
 
 @app.route("/mitglieder/<int:id>/kleidung/hinzufuegen", methods=["GET", "POST"])
@@ -3366,14 +3481,18 @@ def dienstgradabzeichen():
             abort(403)
 
         try:
-            # Alle Dienstgradbestände der aktiven Wehr laden
+            if not USING_POSTGRES:
+                cursor.execute("BEGIN IMMEDIATE")
+            sperre = " FOR UPDATE" if USING_POSTGRES else ""
+            # Dieselbe Reihenfolge wie beim Abzeichentausch verwenden.
             db_execute(cursor, """
                 SELECT
                     id,
                     gesamtbestand
                 FROM dienstgradabzeichen_bestand
                 WHERE wehr_id = ?
-            """, (aktive_wehr,))
+                ORDER BY id
+            """ + sperre, (aktive_wehr,))
 
             vorhandene_bestaende = cursor.fetchall()
 
@@ -3387,17 +3506,7 @@ def dienstgradabzeichen():
                 if wert == "":
                     continue
 
-                try:
-                    neuer_bestand = int(wert)
-                except ValueError:
-                    raise ValueError(
-                        "Der Gesamtbestand muss eine ganze Zahl sein."
-                    )
-
-                if neuer_bestand < 0:
-                    raise ValueError(
-                        "Der Gesamtbestand darf nicht negativ sein."
-                    )
+                neuer_bestand = abzeichen_stueckzahl(wert)
 
                 # Bereits ausgegebene Abzeichen ermitteln
                 db_execute(cursor, """
