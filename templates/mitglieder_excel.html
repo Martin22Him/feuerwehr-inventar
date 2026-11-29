@@ -79,6 +79,17 @@
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="vorschau_token" value="{{ token }}">
+        <p><strong>Zielwehr:</strong> {{ zielwehr.name }}{% if zielwehr.kuerzel %} ({{ zielwehr.kuerzel }}){% endif %}</p>
+        {% if excel_wehr %}
+            <div class="excel-fehler">
+                <p>Die Datei nennt die Wehr „{{ excel_wehr }}“. In der Anwendung ist „{{ zielwehr.name }}“ ausgewählt.</p>
+                <label>
+                    <input type="checkbox" name="wehr_bestaetigen" value="1" required
+                           {% if request.form.get('wehr_bestaetigen') == '1' %}checked{% endif %}>
+                    Beide Namen bezeichnen dieselbe Wehr. Für „{{ zielwehr.name }}“ importieren.
+                </label>
+            </div>
+        {% endif %}
     <div class="excel-tabelle">
         <table class="inventar-tabelle">
             <thead>
@@ -107,6 +118,8 @@
                     <td>
                         {% if eintrag.wahl %}
                             {% set zeile = eintrag.zeile %}
+                            {% set erste_vorschau = not request.form.get('vorschau_token') %}
+                            {% set aktion = request.form.get('konflikt_' ~ zeile, 'aktualisieren' if erste_vorschau and eintrag.excel_vorauswahl else '') %}
                             {% if eintrag.bestand %}
                                 <p><strong>Vorhanden:</strong> {{ eintrag.bestand.name }},
                                     Spind {{ eintrag.bestand.spind or '–' }},
@@ -116,26 +129,26 @@
                             <select name="konflikt_{{ zeile }}" id="konflikt-{{ zeile }}"
                                     {% if eintrag.wahl_noetig %}required{% endif %}>
                                 <option value="">{{ 'Bitte wählen' if eintrag.wahl_noetig else eintrag.aktion }}</option>
-                                <option value="behalten" {% if request.form.get('konflikt_' ~ zeile) == 'behalten' %}selected{% endif %}>
+                                <option value="behalten" {% if aktion == 'behalten' %}selected{% endif %}>
                                     {{ 'Vorhandenen Datensatz behalten' if eintrag.bestand else 'Excel-Zeile überspringen' }}
                                 </option>
                                 {% if eintrag.bestand and eintrag.bestand.aktiv and not eintrag.fehler %}
-                                    <option value="aktualisieren" {% if request.form.get('konflikt_' ~ zeile) == 'aktualisieren' %}selected{% endif %}>Vorhandenen Datensatz aktualisieren</option>
+                                    <option value="aktualisieren" {% if aktion == 'aktualisieren' %}selected{% endif %}>Vorhandenen Datensatz aktualisieren</option>
                                     {% if not eintrag.spind_belegt %}
-                                        <option value="ersetzen" {% if request.form.get('konflikt_' ~ zeile) == 'ersetzen' %}selected{% endif %}>Durch Excel-Datensatz ersetzen</option>
+                                        <option value="ersetzen" {% if aktion == 'ersetzen' %}selected{% endif %}>Durch Excel-Datensatz ersetzen</option>
                                     {% endif %}
                                 {% endif %}
                             </select>
                             {% if eintrag.bestand and eintrag.bestand.aktiv and not eintrag.fehler %}
                                 {% if eintrag.spind and not eintrag.spind_belegt and eintrag.spind != eintrag.bestand.spind %}
                                     <label class="excel-konflikt-option">
-                                        <input type="checkbox" name="spind_{{ zeile }}" value="1" {% if request.form.get('spind_' ~ zeile) %}checked{% endif %}>
+                                        <input type="checkbox" name="spind_{{ zeile }}" value="1" {% if request.form.get('spind_' ~ zeile) == '1' or (erste_vorschau and eintrag.excel_vorauswahl) %}checked{% endif %}>
                                         Bei Aktualisierung Spind übernehmen
                                     </label>
                                 {% endif %}
                                 {% if eintrag.dienstgrad_id and eintrag.dienstgrad_id != eintrag.bestand.dienstgrad_id %}
                                     <label class="excel-konflikt-option">
-                                        <input type="checkbox" name="grad_{{ zeile }}" value="1" {% if request.form.get('grad_' ~ zeile) %}checked{% endif %}>
+                                        <input type="checkbox" name="grad_{{ zeile }}" value="1" {% if request.form.get('grad_' ~ zeile) == '1' or (erste_vorschau and eintrag.excel_vorauswahl) %}checked{% endif %}>
                                         Bei Aktualisierung Dienstgrad übernehmen und bisherige Abzeichen zurückbuchen
                                     </label>
                                 {% endif %}
