@@ -46,7 +46,13 @@
 <section class="box">
     <a href="{{ url_for('mitglieder') }}">← Zurück zu den Mitgliedern</a>
     <h1>Mitglieder aus Excel</h1>
-    <p>Wähle eine .xlsx-Datei aus, um die Mitglieder und freien Spinde zu prüfen. Die Vorschau speichert keine Daten.</p>
+    <p>Wähle eine .xlsx-Datei aus, um die Mitglieder und freien Spinde zu prüfen. Prüfe die Vorschau und bestätige danach die Übernahme für die aktive Wehr.</p>
+    {% if meldung %}
+        <p role="status">{{ meldung }}</p>
+    {% endif %}
+    {% if not wehr_id %}
+        <p>Wähle oben die Zielwehr aus, um eine Vorschau zu erstellen.</p>
+    {% endif %}
     {% if fehler %}
         <p class="excel-fehler" role="alert">{{ fehler }}</p>
     {% endif %}
@@ -56,7 +62,7 @@
             Excel-Datei (max. 4 MB)
             <input id="excel-datei" type="file" name="excel_datei" accept=".xlsx" required>
         </label>
-        <button class="nav-button" type="submit">Vorschau anzeigen</button>
+        <button class="nav-button" type="submit" {% if not wehr_id %}disabled{% endif %}>Vorschau anzeigen</button>
     </form>
 </section>
 
@@ -76,6 +82,7 @@
                     <th scope="col">Dienstgrad</th>
                     <th scope="col">Wehr</th>
                     <th scope="col">Abteilung</th>
+                    <th scope="col">Aktion</th>
                     <th scope="col">Hinweise</th>
                 </tr>
             </thead>
@@ -89,18 +96,29 @@
                     <td>{{ eintrag.dienstgrad or '–' }}</td>
                     <td>{{ eintrag.wehr or '–' }}</td>
                     <td>{{ eintrag.abteilung or '–' }}</td>
+                    <td>{{ eintrag.aktion }}</td>
                     <td>{{ eintrag.hinweise|join(' · ') or '–' }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
+    {% if token %}
+        <p>Vorhandene Mitglieder behalten ihren Dienstgrad und Spind. Neue Mitglieder werden ohne gebuchte Kleidung oder Abzeichenausgabe angelegt.</p>
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="vorschau_token" value="{{ token }}">
+            <button class="nav-button" type="submit" name="aktion" value="uebernehmen">In die Datenbank übernehmen</button>
+        </form>
+    {% else %}
+        <p>Bitte korrigiere die Konflikte in der Datei und lade sie erneut hoch.</p>
+    {% endif %}
 </section>
 {% endif %}
 
 <section class="box" aria-labelledby="excel-aufbau">
     <h2 id="excel-aufbau">So muss die Excel-Datei aufgebaut sein</h2>
-    <p>Die Spalten beginnen bei A. Setze die Überschriften in Zeile 1 oder, wie im Personen-Export, in Zeile 2 unter die Titelzeile. Die Daten beginnen direkt darunter.</p>
+    <p>Die Spalten beginnen bei A. Setze die Überschriften in Zeile 1 oder, wie im Personen-Export, in Zeile 2 unter die Titelzeile. Die Daten beginnen direkt darunter. Die Spalte Abteilung dient zur Orientierung in der Vorschau.</p>
     <ol class="excel-spalten" type="A">
         {% for spalte, erklaerung in spalten %}
         <li><strong>{{ spalte }}</strong> – {{ erklaerung }}</li>

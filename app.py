@@ -1,10 +1,14 @@
+import json
 import os
+import re
 import sqlite3
 from collections import Counter
 from datetime import datetime
 from functools import wraps
 from io import BytesIO
 from pathlib import Path
+from secrets import token_urlsafe
+from time import time
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
@@ -21,6 +25,7 @@ from flask_login import (
 from flask_wtf import FlaskForm, CSRFProtect
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
+from psycopg import Error as PsycopgError
 from werkzeug.security import check_password_hash
 from wtforms import PasswordField, StringField, SubmitField
 from wtforms.validators import DataRequired
@@ -344,6 +349,31 @@ def initialisiere_datenbank():
                 bemerkung TEXT
             )
         """)
+
+    db_execute(cursor, """
+        CREATE TABLE IF NOT EXISTS mitglieder_excel_ids (
+            wehr_id BIGINT NOT NULL,
+            externe_id TEXT NOT NULL,
+            mitglied_id BIGINT NOT NULL UNIQUE,
+            PRIMARY KEY (wehr_id, externe_id)
+        )
+    """)
+    db_execute(cursor, """
+        CREATE TABLE IF NOT EXISTS wehr_spinde (
+            wehr_id BIGINT NOT NULL,
+            nummer TEXT NOT NULL,
+            PRIMARY KEY (wehr_id, nummer)
+        )
+    """)
+    db_execute(cursor, """
+        CREATE TABLE IF NOT EXISTS mitglieder_excel_vorschauen (
+            token TEXT PRIMARY KEY,
+            benutzer_id BIGINT NOT NULL,
+            wehr_id BIGINT NOT NULL,
+            ablauf BIGINT NOT NULL,
+            daten TEXT NOT NULL
+        )
+    """)
 
     admin_username = os.environ.get("ADMIN_USERNAME")
     admin_password = os.environ.get("ADMIN_PASSWORD")
@@ -1648,13 +1678,34 @@ def mitglieder():
     db_execute(cursor, sql, params)
     mitglieder_liste = cursor.fetchall()
 
+    spind_sql = """
+        SELECT s.nummer, w.name AS wehr_name
+        FROM wehr_spinde s
+        JOIN wehren w ON w.id = s.wehr_id
+        WHERE NOT EXISTS (
+            SELECT 1 FROM mitglieder m
+            WHERE m.wehr_id = s.wehr_id AND LOWER(TRIM(m.spindnummer)) = LOWER(s.nummer)
+        )
+    """
+    spind_params = []
+    if aktive_wehr:
+        spind_sql += " AND s.wehr_id = ?"
+        spind_params.append(aktive_wehr)
+    if suche:
+        spind_sql += " AND LOWER(s.nummer) LIKE LOWER(?)"
+        spind_params.append(f"%{suche}%")
+    spind_sql += " ORDER BY w.name, s.nummer"
+    db_execute(cursor, spind_sql, spind_params)
+    freie_spinde = cursor.fetchall()
     verbindung.close()
 
     return render_template(
         "mitglieder.html",
         mitglieder=mitglieder_liste,
-        suche=suche
+        freie_spinde=freie_spinde,
+        suche=suche,
     )
+
 
 MITGLIEDER_EXCEL_SPALTEN = (
     ("ID", "Externe Mitglieder-ID. Als Text formatieren, falls sie führende Nullen enthält. Darf leer bleiben."),
@@ -1708,7 +1759,8 @@ def lies_mitglieder_excel(datei):
                 continue
 
             externe_id, nachname, vorname, geschlecht, spind, dienstgrad, wehr, abteilung = werte
-            frei = bool(spind and not any(werte[:4] + werte[5:]))
+            dienstgrad = re.sub(r"\s*\((?:\d{1,2}\.\d{1,2}\.\d{4}|\d{4})\)$", "", dienstgrad).strip()
+            frei = bool(spind and not any(werte[:4] + (dienstgrad, abteilung)))
             hinweise = []
             if not frei:
                 if not vorname or not nachname:
@@ -1719,6 +1771,9 @@ def lies_mitglieder_excel(datei):
             eintraege.append({
                 "zeile": nummer,
                 "name": "Freier Spind" if frei else f"{vorname} {nachname}".strip(),
+                "vorname": vorname,
+                "nachname": nachname,
+                "fehler": not frei and not (vorname and nachname),
                 "spind": spind,
                 "dienstgrad": dienstgrad,
                 "geschlecht": geschlecht,
@@ -1737,14 +1792,134 @@ def lies_mitglieder_excel(datei):
         raise ValueError("Die Datei enthält keine Mitglieder oder freien Spinde.")
 
     ids = Counter(eintrag["externe_id"] for eintrag in eintraege if eintrag["externe_id"])
-    spinde = Counter((eintrag["wehr"].casefold(), eintrag["spind"].casefold()) for eintrag in eintraege if eintrag["spind"])
     for eintrag in eintraege:
-        if ids[eintrag.pop("externe_id")] > 1:
+        if ids[eintrag["externe_id"]] > 1:
             eintrag["hinweise"].append("Externe ID mehrfach vorhanden")
-        if spinde[(eintrag["wehr"].casefold(), eintrag["spind"].casefold())] > 1:
-            eintrag["hinweise"].append("Spindnummer mehrfach vorhanden")
+            eintrag["fehler"] = True
 
     return eintraege
+
+
+def plane_mitglieder_import(cursor, wehr, eintraege):
+    db_execute(cursor, """
+        SELECT m.id, m.vorname, m.nachname, m.spindnummer, m.dienstgrad_id,
+               m.aktiv, x.externe_id
+        FROM mitglieder m
+        LEFT JOIN mitglieder_excel_ids x ON x.mitglied_id = m.id AND x.wehr_id = m.wehr_id
+        WHERE m.wehr_id = ?
+        ORDER BY m.id
+    """, (wehr["id"],))
+    mitglieder = cursor.fetchall()
+    db_execute(cursor, """
+        SELECT id, bezeichnung_maennlich, bezeichnung_weiblich
+        FROM dienstgrade WHERE aktiv = TRUE
+    """)
+    dienstgrade = {}
+    for grad in cursor.fetchall():
+        for bezeichnung in (grad["bezeichnung_maennlich"], grad["bezeichnung_weiblich"]):
+            if bezeichnung:
+                dienstgrade.setdefault(bezeichnung.strip().casefold(), set()).add(grad["id"])
+
+    ids = {m["externe_id"]: m for m in mitglieder if m["externe_id"]}
+    namen = {}
+    for m in mitglieder:
+        namen.setdefault((m["vorname"].strip().casefold(), m["nachname"].strip().casefold()), []).append(m)
+    belegte_spinde = {
+        str(m["spindnummer"]).strip().casefold() for m in mitglieder if m["spindnummer"]
+    }
+    spindanzahl = Counter(e["spind"].casefold() for e in eintraege if e["spind"])
+    namensanzahl = Counter(
+        (e["vorname"].casefold(), e["nachname"].casefold()) for e in eintraege if not e["frei"]
+    )
+    plan = []
+    for e in eintraege:
+        hinweise = list(e["hinweise"])
+        spind = e["spind"].casefold()
+        name = (e["vorname"].casefold(), e["nachname"].casefold())
+        grad_ids = dienstgrade.get(e["dienstgrad"].casefold(), set())
+        grad_id = next(iter(grad_ids)) if len(grad_ids) == 1 else None
+        fehler = e["fehler"]
+        if e["wehr"] and e["wehr"].casefold() != wehr["name"].strip().casefold():
+            hinweise.append("Die Wehr in der Datei weicht von der Zielwehr ab")
+            fehler = True
+        if spindanzahl[spind] > 1:
+            hinweise.append("Spindnummer mehrfach in der Datei")
+            fehler = True
+
+        mitglied = ids.get(e["externe_id"])
+        aktion = "Spind erfassen" if e["frei"] else "Mitglied anlegen"
+        if e["frei"]:
+            if spind in belegte_spinde:
+                hinweise.append("Spind ist bereits belegt und bleibt belegt")
+        else:
+            if not mitglied and name in namen:
+                treffer = namen[name]
+                if len(treffer) == 1 and (not treffer[0]["externe_id"] or not e["externe_id"]) and (
+                    not spind or str(treffer[0]["spindnummer"] or "").strip().casefold() == spind
+                ):
+                    mitglied = treffer[0]
+                else:
+                    hinweise.append("Name bereits vorhanden. Zuordnung bitte prüfen")
+                    fehler = True
+            if mitglied:
+                aktion = "Externe ID ergänzen" if e["externe_id"] and not mitglied["externe_id"] else "Vorhandenes Mitglied beibehalten"
+                if e["dienstgrad"] and (grad_id is None or grad_id != mitglied["dienstgrad_id"]):
+                    hinweise.append("Dienstgrad aus Excel weicht ab. Vorhandener Dienstgrad bleibt erhalten")
+                if spind and str(mitglied["spindnummer"] or "").strip().casefold() != spind:
+                    hinweise.append("Spind aus Excel weicht ab. Vorhandener Spind bleibt erhalten")
+            else:
+                if spind in belegte_spinde:
+                    hinweise.append("Spind ist bereits belegt")
+                    fehler = True
+                if namensanzahl[name] > 1 and not e["externe_id"]:
+                    hinweise.append("Mehrere Personen mit diesem Namen. Externe ID erforderlich")
+                    fehler = True
+                if e["dienstgrad"] and grad_id is None:
+                    hinweise.append("Dienstgrad konnte nicht eindeutig zugeordnet werden")
+
+        plan.append({
+            "aktion": aktion,
+            "fehler": fehler,
+            "hinweise": hinweise,
+            "mitglied_id": mitglied["id"] if mitglied else None,
+            "dienstgrad_id": grad_id,
+        })
+    return plan
+
+
+def speichere_mitglieder_import(cursor, wehr_id, eintraege, plan):
+    neu = 0
+    ids = 0
+    spinde = 0
+    for e, schritt in zip(eintraege, plan, strict=True):
+        mitglied_id = schritt["mitglied_id"]
+        if schritt["aktion"] == "Mitglied anlegen":
+            db_execute(cursor, """
+                INSERT INTO mitglieder
+                    (wehr_id, vorname, nachname, geschlecht, spindnummer, dienstgrad_id, aktiv, bemerkung)
+                VALUES (?, ?, ?, ?, ?, ?, TRUE, '')
+                RETURNING id
+            """, (wehr_id, e["vorname"], e["nachname"], e["geschlecht"] or None,
+                  e["spind"] or None, schritt["dienstgrad_id"]))
+            mitglied_id = cursor.fetchone()["id"]
+            neu += 1
+
+        if e["externe_id"] and schritt["aktion"] in ("Mitglied anlegen", "Externe ID ergänzen"):
+            db_execute(cursor, """
+                INSERT INTO mitglieder_excel_ids (wehr_id, externe_id, mitglied_id)
+                VALUES (?, ?, ?)
+            """, (wehr_id, e["externe_id"], mitglied_id))
+            ids += 1
+
+        if e["spind"] and schritt["aktion"] in ("Mitglied anlegen", "Spind erfassen"):
+            db_execute(cursor, """
+                INSERT INTO wehr_spinde (wehr_id, nummer)
+                VALUES (?, ?)
+                ON CONFLICT (wehr_id, nummer) DO NOTHING
+            """, (wehr_id, e["spind"]))
+            spinde += cursor.rowcount
+
+    return f"{neu} Mitglieder angelegt, {ids} externe IDs zugeordnet, {spinde} Spinde erfasst."
 
 
 @app.route("/mitglieder/excel", methods=["GET", "POST"])
@@ -1752,20 +1927,80 @@ def lies_mitglieder_excel(datei):
 def mitglieder_excel():
     vorschau = None
     fehler = None
+    meldung = session.pop("mitglieder_import_meldung", None)
+    token = None
+    wehr_id = get_aktive_wehr_id()
     if request.method == "POST":
-        datei = request.files.get("excel_datei")
-        if not datei or not datei.filename.lower().endswith(".xlsx"):
-            fehler = "Bitte eine Excel-Datei im Format .xlsx auswählen."
-        else:
-            try:
-                vorschau = lies_mitglieder_excel(datei)
-            except ValueError as meldung:
-                fehler = str(meldung)
+        verbindung = hole_db_verbindung()
+        cursor = verbindung.cursor()
+        try:
+            uebernehmen = request.form.get("aktion") == "uebernehmen"
+            if not wehr_id:
+                raise ValueError("Bitte zuerst die Zielwehr oben auswählen.")
+
+            if uebernehmen and not USING_POSTGRES:
+                cursor.execute("BEGIN IMMEDIATE")
+            sperre = " FOR UPDATE" if uebernehmen and USING_POSTGRES else ""
+            db_execute(cursor, "SELECT id, name FROM wehren WHERE id = ?" + sperre, (wehr_id,))
+            wehr = cursor.fetchone()
+            if not wehr:
+                raise ValueError("Die gewählte Wehr wurde nicht gefunden.")
+
+            jetzt = int(time())
+            db_execute(cursor, "DELETE FROM mitglieder_excel_vorschauen WHERE ablauf < ?", (jetzt,))
+            if uebernehmen:
+                db_execute(cursor, """
+                    SELECT daten FROM mitglieder_excel_vorschauen
+                    WHERE token = ? AND benutzer_id = ? AND wehr_id = ?
+                """ + sperre, (request.form.get("vorschau_token", ""), current_user.id, wehr_id))
+                gespeichert = cursor.fetchone()
+                if not gespeichert:
+                    raise ValueError("Die Vorschau ist abgelaufen. Bitte die Datei erneut auswählen.")
+                eintraege, alter_plan = json.loads(gespeichert["daten"])
+                plan = plane_mitglieder_import(cursor, wehr, eintraege)
+                if plan != alter_plan or any(schritt["fehler"] for schritt in plan):
+                    raise ValueError("Die Daten haben sich geändert. Bitte eine neue Vorschau erstellen.")
+                ergebnis = speichere_mitglieder_import(cursor, wehr_id, eintraege, plan)
+                db_execute(cursor, "DELETE FROM mitglieder_excel_vorschauen WHERE token = ?",
+                           (request.form.get("vorschau_token"),))
+                verbindung.commit()
+                session["mitglieder_import_meldung"] = ergebnis
+                return redirect(url_for("mitglieder_excel"))
+
+            datei = request.files.get("excel_datei")
+            if not datei or not datei.filename.lower().endswith(".xlsx"):
+                raise ValueError("Bitte eine Excel-Datei im Format .xlsx auswählen.")
+            eintraege = lies_mitglieder_excel(datei)
+            plan = plane_mitglieder_import(cursor, wehr, eintraege)
+            vorschau = eintraege
+            for eintrag, schritt in zip(vorschau, plan, strict=True):
+                eintrag["aktion"] = schritt["aktion"]
+            if not any(schritt["fehler"] for schritt in plan):
+                token = token_urlsafe(24)
+                db_execute(cursor, """
+                    INSERT INTO mitglieder_excel_vorschauen (token, benutzer_id, wehr_id, ablauf, daten)
+                    VALUES (?, ?, ?, ?, ?)
+                """, (token, current_user.id, wehr_id, jetzt + 1800, json.dumps((eintraege, plan))))
+            verbindung.commit()
+            for eintrag, schritt in zip(vorschau, plan, strict=True):
+                eintrag["hinweise"] = schritt["hinweise"]
+        except ValueError as meldung_fehler:
+            verbindung.rollback()
+            fehler = str(meldung_fehler)
+        except (sqlite3.DatabaseError, PsycopgError):
+            verbindung.rollback()
+            app.logger.exception("Mitgliederimport konnte nicht abgeschlossen werden")
+            fehler = "Die Übernahme konnte nicht abgeschlossen werden. Es wurden keine Mitglieder oder Spinde geändert."
+        finally:
+            verbindung.close()
 
     return render_template(
         "mitglieder_excel.html",
         spalten=MITGLIEDER_EXCEL_SPALTEN,
         vorschau=vorschau,
+        token=token,
+        wehr_id=wehr_id,
+        meldung=meldung,
         fehler=fehler,
     ), 400 if fehler else 200
 
