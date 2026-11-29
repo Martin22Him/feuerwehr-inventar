@@ -165,7 +165,7 @@
             </a>
 
 
-            {% if current_user.role in ["admin", "geraetewart"] %}
+            {% if kleiderkammer_zugriff %}
 
                 <a
                     href="{{ url_for('kleidung_neu') }}"
@@ -462,7 +462,7 @@
 
                         <td>
 
-                            {% if current_user.role in ["admin", "geraetewart"] %}
+                            {% if kleiderkammer_zugriff %}
 
                                 <a href="{{ url_for(
                                     'kleidung_bearbeiten',

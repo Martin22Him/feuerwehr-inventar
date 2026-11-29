@@ -361,7 +361,7 @@
 
         <h2>{{ bereich }}</h2>
 
-        {% if current_user.role in ["admin", "geraetewart"] %}
+        {% if kleiderkammer_zugriff %}
 
             <a href="{{ url_for(
                 'mitglied_kleidung_hinzufuegen',
@@ -468,7 +468,7 @@
                     </a>
 
 
-                    {% if current_user.role in ["admin", "geraetewart"] %}
+                    {% if kleiderkammer_zugriff %}
 
                         {% if item["darf_entfernt_werden"] %}
 

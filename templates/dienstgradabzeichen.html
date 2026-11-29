@@ -253,7 +253,7 @@
                             <!-- Gesamtbestand -->
                             <td>
 
-                                {% if current_user.role in ["admin", "geraetewart"] %}
+                                {% if kleiderkammer_zugriff %}
 
                                     <input
                                         type="number"
@@ -321,7 +321,7 @@
 
         <div class="aktionen">
 
-            {% if current_user.role in ["admin", "geraetewart"] %}
+            {% if kleiderkammer_zugriff %}
 
                 <button
                     type="submit"

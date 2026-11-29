@@ -102,6 +102,25 @@
             display: flex;
         }
 
+        .nav-group {
+            margin-top: 18px;
+        }
+
+        .nav-group h2 {
+            margin: 0 0 8px;
+            color: #fff;
+            font-size: 0.875rem;
+        }
+
+        .nav-group summary::after {
+            content: "▸";
+            float: right;
+        }
+
+        .nav-group details[open] summary::after {
+            content: "▾";
+        }
+
         /* SIDEBAR */
         .sidebar {
             width: 240px;
@@ -267,64 +286,63 @@
 
 <div class="layout">
 
-    <!-- SIDEBAR -->
-    <div class="sidebar">
+    <nav class="sidebar" aria-label="Hauptnavigation">
+        <a href="{{ url_for('startseite') }}" class="nav-button">Startseite</a>
 
-        <a href="/" class="nav-button">Startseite</a>
-        <a href="/geraete" class="nav-button">Gerätschaften</a>
-
-        {% if current_user.role in ["admin", "geraetewart"] %}
-            <a href="/geraet/neu" class="nav-button">Gerät hinzufügen</a>
+        {% if geraete_bearbeiten %}
+            <section class="nav-group" aria-labelledby="nav-geraete">
+                <h2 id="nav-geraete">Geräte &amp; Fahrzeuge</h2>
+                <a href="{{ url_for('geraete') }}" class="nav-button">Gerätschaften</a>
+                <a href="{{ url_for('geraet_neu') }}" class="nav-button">Gerät hinzufügen</a>
+                <a href="{{ url_for('geraete', kategorie='Atemschutzgerät') }}" class="nav-button">Atemschutz</a>
+                {% if nav_fahrzeuge %}
+                    <details>
+                        <summary class="nav-button">Fahrzeuge</summary>
+                        <div class="submenu">
+                            {% for fahrzeug in nav_fahrzeuge %}
+                                <a href="{{ url_for('fahrzeug', name=fahrzeug['schluessel']) }}" class="nav-button">
+                                    {{ fahrzeug["name"] }}
+                                </a>
+                            {% endfor %}
+                        </div>
+                    </details>
+                {% endif %}
+                <a href="{{ url_for('fahrzeug_neu') }}" class="nav-button">Fahrzeug anlegen</a>
+                <a href="{{ url_for('fahrzeuge_verwalten') }}" class="nav-button">Fahrzeuge verwalten</a>
+                <a href="{{ url_for('barcode_suche') }}" class="nav-button">Barcode-Suche</a>
+                <a href="{{ url_for('geraete', fahrzeug='Lager') }}" class="nav-button">Gerätelager</a>
+            </section>
         {% endif %}
 
-        <a href="/geraete?kategorie=Atemschutzgerät" class="nav-button">Atemschutz</a>
-
-        <details>
-             <summary class="nav-button">Fahrzeuge</summary>
-             <div class="submenu">
-                 {% for fahrzeug in nav_fahrzeuge %}
-                     <a href="{{ url_for('fahrzeug', name=fahrzeug['schluessel']) }}" class="nav-button">
-                         {{ fahrzeug["name"] }}
-                     </a>
-                 {% endfor %}
-
-                 {% if current_user.role in ["admin", "geraetewart"] %}
-                      <a href="{{ url_for('fahrzeug_neu') }}" class="nav-button">
-                          + Fahrzeug anlegen
-                      </a>
-                 {% endif %}
-             </div>
-        </details>
-
-        {% if current_user.role in ["admin", "geraetewart"] %}
-            <a href="/fahrzeuge/neu" class="nav-button">Fahrzeug anlegen</a>
+        {% if pruefungen_ansehen %}
+            <section class="nav-group" aria-labelledby="nav-pruefungen">
+                <h2 id="nav-pruefungen">Prüfungen</h2>
+                <a href="{{ url_for('prueftermine') }}" class="nav-button">Prüftermine</a>
+                <a href="{{ url_for('pruefauftrag') }}" class="nav-button">Geräte in Prüfung</a>
+                {% if geraete_bearbeiten %}
+                    <a href="{{ url_for('pruefstellen_verwalten') }}" class="nav-button">Prüfstellen</a>
+                    <a href="{{ url_for('pruefschemata_liste') }}" class="nav-button">Prüfschemata</a>
+                {% endif %}
+            </section>
         {% endif %}
 
-        {% if current_user.role in ["admin", "geraetewart"] %}
-            <a href="{{ url_for('fahrzeuge_verwalten') }}" class="nav-button">Fahrzeuge verwalten</a>
-        {% endif %}
-
-        <a href="/prueftermine" class="nav-button">Prüftermine</a>
-        <a href="/pruefauftrag" class="nav-button">Geräte in Prüfung</a>
-
-        {% if current_user.role in ["admin", "geraetewart"] %}
-            <a href="/pruefstellen" class="nav-button">Prüfstellen</a>
-            <a href="/pruefschemata" class="nav-button">Prüfschemata</a>
+        {% if kleiderkammer_zugriff %}
+            <section class="nav-group" aria-labelledby="nav-kleiderkammer">
+                <h2 id="nav-kleiderkammer">Kleiderkammer</h2>
+                <a href="{{ url_for('kleidung') }}" class="nav-button">Kleidung</a>
+                <a href="{{ url_for('mitglieder') }}" class="nav-button">Mitglieder</a>
+                <a href="{{ url_for('dienstgradabzeichen') }}" class="nav-button">Dienstgradabzeichen</a>
+            </section>
         {% endif %}
 
         {% if current_user.role == "admin" %}
-            <a href="/benutzer" class="nav-button">Benutzerverwaltung</a>
+            <section class="nav-group" aria-labelledby="nav-verwaltung">
+                <h2 id="nav-verwaltung">Verwaltung</h2>
+                <a href="{{ url_for('benutzer_liste') }}" class="nav-button">Benutzerverwaltung</a>
+                <a href="{{ url_for('wehren_liste') }}" class="nav-button">Wehren</a>
+            </section>
         {% endif %}
-
-        {% if current_user.role == "admin" %}
-            <a href="/wehren" class="nav-button">Wehren</a>
-        {% endif %}
-
-        <a href="/barcode_suche" class="nav-button">Barcode-Suche</a>
-        <a href="/kleidung" class="nav-button">Kleidung</a>
-        <a href="/geraete?fahrzeug=Lager" class="nav-button">Lager</a>
-
-    </div>
+    </nav>
 
     <!-- CONTENT -->
     <div class="content">

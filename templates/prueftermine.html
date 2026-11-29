@@ -43,7 +43,7 @@
                 <th>Ablaufdatum</th>
                 <th>Prüfstatus</th>
                 <th>Details</th>
-                <th>Aktion</th>
+                {% if geraete_bearbeiten %}<th>Aktion</th>{% endif %}
             </tr>
 
             {% for item in daten %}
@@ -68,6 +68,7 @@
                 <td>
                     <a href="/geraet/{{ item['id'] }}">Details</a>
                 </td>
+                {% if geraete_bearbeiten %}
                 <td>
                     {% if item["pruefstatus"] != "in Prüfung" %}
                         <a href="/geraet/{{ item['id'] }}/in_pruefung">In Prüfung setzen</a>
@@ -75,6 +76,7 @@
                         <span style="color: gray;">läuft bereits</span>
                     {% endif %}
                 </td>
+                {% endif %}
             </tr>
             {% endfor %}
         </table>
