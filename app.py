@@ -1800,6 +1800,19 @@ def lies_mitglieder_excel(datei):
     return eintraege
 
 
+def excel_wehrabweichung(wehr, eintraege):
+    namen = {}
+    for eintrag in eintraege:
+        name = eintrag["wehr"]
+        if name:
+            namen.setdefault(name.casefold(), name)
+    zielnamen = {str(wehr[feld] or "").strip().casefold() for feld in ("name", "kuerzel")}
+    abweichend = {key: name for key, name in namen.items() if key not in zielnamen}
+    # Ein einzelner Exportname kann für diesen Import ausdrücklich bestätigt werden.
+    bestaetigung = next(iter(abweichend.values()), None) if len(namen) == 1 else None
+    return abweichend if len(namen) > 1 else {}, bestaetigung
+
+
 def plane_mitglieder_import(cursor, wehr, eintraege, *, sperren=False):
     sperre = " FOR UPDATE OF m" if sperren and USING_POSTGRES else ""
     db_execute(cursor, """
@@ -1831,6 +1844,7 @@ def plane_mitglieder_import(cursor, wehr, eintraege, *, sperren=False):
     for m in mitglieder:
         if m["spindnummer"]:
             belegte_spinde.setdefault(str(m["spindnummer"]).strip().casefold(), set()).add(m["id"])
+    abweichende_wehren, _ = excel_wehrabweichung(wehr, eintraege)
     spindanzahl = Counter(e["spind"].casefold() for e in eintraege if e["spind"])
     namensanzahl = Counter(
         (e["vorname"].casefold(), e["nachname"].casefold()) for e in eintraege if not e["frei"]
@@ -1843,8 +1857,8 @@ def plane_mitglieder_import(cursor, wehr, eintraege, *, sperren=False):
         grad_ids = dienstgrade.get(e["dienstgrad"].casefold(), set())
         grad_id = next(iter(grad_ids)) if len(grad_ids) == 1 else None
         fehler = e["fehler"]
-        if e["wehr"] and e["wehr"].casefold() != wehr["name"].strip().casefold():
-            hinweise.append("Die Wehr in der Datei weicht von der Zielwehr ab")
+        if e["wehr"].casefold() in abweichende_wehren:
+            hinweise.append(f'Wehr „{e["wehr"]}“ passt nicht zur Zielwehr „{wehr["name"]}“')
             fehler = True
         if spindanzahl[spind] > 1:
             hinweise.append("Spindnummer mehrfach in der Datei")
@@ -1855,7 +1869,7 @@ def plane_mitglieder_import(cursor, wehr, eintraege, *, sperren=False):
         aktion = "Spind erfassen" if e["frei"] else "Mitglied anlegen"
         if e["frei"]:
             if spind in belegte_spinde:
-                hinweise.append("Spind ist bereits belegt und bleibt belegt")
+                hinweise.append("Spind ist derzeit belegt. Die Verfügbarkeit ergibt sich nach dem Import aus der Zuordnung")
         else:
             if not mitglied and name in namen:
                 treffer = namen[name]
@@ -1904,6 +1918,7 @@ def plane_mitglieder_import(cursor, wehr, eintraege, *, sperren=False):
         )
         plan.append({
             "bestand": bestand,
+            "excel_vorauswahl": bool(abweichend and not fehler and bestand["aktiv"] and not bestand["hat_externe_id"]),
             "wahl": bool(fehler or abweichend),
             "wahl_noetig": fehler or zuordnung_offen,
             "spind_belegt": spind_belegt,
@@ -2048,6 +2063,8 @@ def mitglieder_excel():
     meldung = session.pop("mitglieder_import_meldung", None)
     token = None
     wehr_id = get_aktive_wehr_id()
+    zielwehr = None
+    excel_wehr = None
     if request.method == "POST":
         verbindung = hole_db_verbindung()
         cursor = verbindung.cursor()
@@ -2059,11 +2076,12 @@ def mitglieder_excel():
             if uebernehmen and not USING_POSTGRES:
                 cursor.execute("BEGIN IMMEDIATE")
             sperre = " FOR UPDATE" if uebernehmen and USING_POSTGRES else ""
-            db_execute(cursor, "SELECT id, name FROM wehren WHERE id = ?" + sperre, (wehr_id,))
+            db_execute(cursor, "SELECT id, name, kuerzel FROM wehren WHERE id = ?" + sperre, (wehr_id,))
             wehr = cursor.fetchone()
             if not wehr:
                 raise ValueError("Die gewählte Wehr wurde nicht gefunden.")
 
+            zielwehr = dict(wehr)
             jetzt = int(time())
             db_execute(cursor, "DELETE FROM mitglieder_excel_vorschauen WHERE ablauf < ?", (jetzt,))
             if uebernehmen:
@@ -2074,12 +2092,18 @@ def mitglieder_excel():
                 gespeichert = cursor.fetchone()
                 if not gespeichert:
                     raise ValueError("Die Vorschau ist abgelaufen. Bitte die Datei erneut auswählen.")
-                eintraege, alter_plan = json.loads(gespeichert["daten"])
+                daten = json.loads(gespeichert["daten"])
+                if not isinstance(daten, dict) or daten.get("zielwehr") != zielwehr:
+                    raise ValueError("Bitte eine neue Vorschau für die gewählte Zielwehr erstellen.")
+                eintraege, alter_plan = daten["eintraege"], daten["plan"]
+                _, excel_wehr = excel_wehrabweichung(wehr, eintraege)
                 plan = plane_mitglieder_import(cursor, wehr, eintraege, sperren=True)
                 if plan != alter_plan:
                     raise ValueError("Die Daten haben sich geändert. Bitte eine neue Vorschau erstellen.")
                 token = request.form.get("vorschau_token")
                 vorschau = [dict(e, **p) for e, p in zip(eintraege, plan, strict=True)]
+                if excel_wehr and request.form.get("wehr_bestaetigen") != "1":
+                    raise ValueError("Bitte bestätige, dass der Excel-Name zur angezeigten Zielwehr gehört.")
                 waehle_importaktionen(eintraege, plan, request.form)
                 ergebnis = speichere_mitglieder_import(cursor, wehr_id, eintraege, plan)
                 db_execute(cursor, "DELETE FROM mitglieder_excel_vorschauen WHERE token = ?",
@@ -2092,12 +2116,15 @@ def mitglieder_excel():
             if not datei or not datei.filename.lower().endswith(".xlsx"):
                 raise ValueError("Bitte eine Excel-Datei im Format .xlsx auswählen.")
             eintraege = lies_mitglieder_excel(datei)
+            _, excel_wehr = excel_wehrabweichung(wehr, eintraege)
             plan = plane_mitglieder_import(cursor, wehr, eintraege)
             token = token_urlsafe(24)
             db_execute(cursor, """
                 INSERT INTO mitglieder_excel_vorschauen (token, benutzer_id, wehr_id, ablauf, daten)
                 VALUES (?, ?, ?, ?, ?)
-            """, (token, current_user.id, wehr_id, jetzt + 1800, json.dumps((eintraege, plan))))
+            """, (token, current_user.id, wehr_id, jetzt + 1800, json.dumps({
+                "eintraege": eintraege, "plan": plan, "zielwehr": zielwehr
+            })))
             verbindung.commit()
             vorschau = [dict(e, **p) for e, p in zip(eintraege, plan, strict=True)]
         except ValueError as meldung_fehler:
@@ -2116,6 +2143,8 @@ def mitglieder_excel():
         vorschau=vorschau,
         token=token,
         wehr_id=wehr_id,
+        zielwehr=zielwehr,
+        excel_wehr=excel_wehr,
         meldung=meldung,
         fehler=fehler,
     ), 400 if fehler else 200
