@@ -136,4 +136,15 @@
 
 </div>
 
+{% if freie_spinde %}
+<section class="box" aria-labelledby="freie-spinde">
+    <h2 id="freie-spinde">Freie Spinde</h2>
+    <ul>
+        {% for spind in freie_spinde %}
+        <li>Spind {{ spind.nummer }} · {{ spind.wehr_name }}</li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+
 {% endblock %}
