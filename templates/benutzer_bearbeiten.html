@@ -20,7 +20,8 @@
             <select name="role" required>
                 <option value="admin" {% if benutzer["role"] == "admin" %}selected{% endif %}>Admin</option>
                 <option value="geraetewart" {% if benutzer["role"] == "geraetewart" %}selected{% endif %}>Gerätewart</option>
-                <option value="benutzer" {% if benutzer["role"] == "benutzer" %}selected{% endif %}>Benutzer</option>
+                <option value="kleiderkammerwart" {% if benutzer["role"] == "kleiderkammerwart" %}selected{% endif %}>Kleiderkammerwart</option>
+                <option value="benutzer" {% if benutzer["role"] in ["benutzer", "user"] %}selected{% endif %}>Benutzer</option>
             </select>
         </p>
 

@@ -10,9 +10,11 @@
         Hier werden Geräte angezeigt, die aktuell zur Prüfung angemeldet oder bereits in Prüfung sind.
     </p>
 
+    {% if geraete_bearbeiten %}
     <a href="/barcode_sammeln" class="nav-button" style="display:inline-block; width:auto;">
     Barcode-Sammelliste / Scan starten
     </a>
+    {% endif %}
 </div>
 
 <div class="box">
@@ -28,7 +30,7 @@
                     <th>Prüfstelle</th>
                     <th>Prüfauftrag Datum</th>
                     <th>Details</th>
-                    <th>Aktion</th>
+                    {% if geraete_bearbeiten %}<th>Aktion</th>{% endif %}
                 </tr>
 
                 {% for item in daten %}
@@ -43,9 +45,11 @@
                     <td>
                         <a href="/geraet/{{ item['id'] }}">Details</a>
                     </td>
+                    {% if geraete_bearbeiten %}
                     <td>
                         <a href="/geraet/{{ item['id'] }}/pruefung_abschliessen">Zurück aus Prüfung</a>
                     </td>
+                    {% endif %}
                 </tr>
                 {% endfor %}
             </table>

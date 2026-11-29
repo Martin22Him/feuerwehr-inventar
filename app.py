@@ -366,7 +366,13 @@ def load_user(user_id):
     return lade_user_nach_id(user_id)
 
 
-def rollen_required(*rollen):
+GERAETE_ROLLEN = ("admin", "geraetewart")
+KLEIDERKAMMER_ROLLEN = ("admin", "kleiderkammerwart")
+PRUEFANSICHT_ROLLEN = (*GERAETE_ROLLEN, "benutzer", "user")
+BENUTZERROLLEN = ("admin", "geraetewart", "kleiderkammerwart", "benutzer")
+
+
+def rollen_required(*rollen, wehr_erforderlich=False):
     def decorator(f):
         @wraps(f)
         def decorated_function(*args, **kwargs):
@@ -374,6 +380,9 @@ def rollen_required(*rollen):
                 return login_manager.unauthorized()
 
             if current_user.role not in rollen:
+                abort(403)
+
+            if wehr_erforderlich and current_user.role != "admin" and not current_user.wehr_id:
                 abort(403)
 
             return f(*args, **kwargs)
@@ -386,7 +395,15 @@ def admin_required(f):
 
 
 def geraetewart_required(f):
-    return rollen_required("admin", "geraetewart")(f)
+    return rollen_required(*GERAETE_ROLLEN, wehr_erforderlich=True)(f)
+
+
+def kleiderkammer_required(f):
+    return rollen_required(*KLEIDERKAMMER_ROLLEN, wehr_erforderlich=True)(f)
+
+
+def pruefansicht_required(f):
+    return rollen_required(*PRUEFANSICHT_ROLLEN, wehr_erforderlich=True)(f)
 
 
 class LoginForm(FlaskForm):
@@ -722,11 +739,16 @@ def lade_pdf_zu_supabase_hoch(dateipfad, storage_pfad):
 @app.context_processor
 def inject_navigation_context():
     if current_user.is_authenticated:
+        wehr_zugriff = current_user.role == "admin" or bool(current_user.wehr_id)
+        geraete_bearbeiten = wehr_zugriff and current_user.role in GERAETE_ROLLEN
         return {
+            "geraete_bearbeiten": geraete_bearbeiten,
+            "kleiderkammer_zugriff": wehr_zugriff and current_user.role in KLEIDERKAMMER_ROLLEN,
+            "pruefungen_ansehen": wehr_zugriff and current_user.role in PRUEFANSICHT_ROLLEN,
             "alle_wehren": lade_alle_wehren(),
             "aktive_wehr_id": get_aktive_wehr_id(),
             "aktive_wehr_name": get_aktive_wehr_name(),
-            "nav_fahrzeuge": lade_fahrzeuge_fuer_aktuelle_wehr(),
+            "nav_fahrzeuge": lade_fahrzeuge_fuer_aktuelle_wehr() if geraete_bearbeiten else [],
         }
 
     return {
@@ -805,7 +827,7 @@ def benutzer_neu():
         is_active = 1 if request.form.get("is_active") == "1" else 0
         wehr_id = request.form.get("wehr_id") or None
 
-        if username and password and role in ["admin", "geraetewart", "benutzer"] and wehr_id:
+        if username and password and role in BENUTZERROLLEN and wehr_id:
             from werkzeug.security import generate_password_hash
 
             verbindung = hole_db_verbindung()
@@ -872,7 +894,7 @@ def benutzer_bearbeiten(id):
             flash("Benutzername darf nicht leer sein.", "danger")
             return redirect(url_for("benutzer_bearbeiten", id=id))
 
-        if role not in ["admin", "geraetewart", "benutzer"]:
+        if role not in BENUTZERROLLEN:
             verbindung.close()
             flash("Ungültige Rolle.", "danger")
             return redirect(url_for("benutzer_bearbeiten", id=id))
@@ -1187,6 +1209,11 @@ def pruefpunkt_bearbeiten(id):
 @app.route("/")
 @login_required
 def startseite():
+    if current_user.role not in PRUEFANSICHT_ROLLEN or (
+        current_user.role != "admin" and not current_user.wehr_id
+    ):
+        return render_template("start.html")
+
     df = lade_geraete_aus_db()
 
     aktive_wehr = get_aktive_wehr_id()
@@ -1242,7 +1269,7 @@ def startseite():
     )
 
 @app.route("/geraete")
-@login_required
+@geraetewart_required
 def geraete():
     df = lade_geraete_aus_db()
 
@@ -1294,7 +1321,7 @@ def geraete():
     )
 
 @app.route("/geraete/ausser-dienst")
-@login_required
+@geraetewart_required
 def geraete_ausser_dienst():
     df = lade_geraete_aus_db()
 
@@ -1315,7 +1342,7 @@ def geraete_ausser_dienst():
     )
 
 @app.route("/prueftermine")
-@login_required
+@pruefansicht_required
 def prueftermine():
     df = lade_geraete_aus_db()
 
@@ -1396,7 +1423,7 @@ def prueftermine():
 
 
 @app.route("/fahrzeug/<name>")
-@login_required
+@geraetewart_required
 def fahrzeug(name):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -1454,7 +1481,6 @@ def fahrzeug(name):
     )
 
 @app.route("/fahrzeuge/neu", methods=["GET", "POST"])
-@login_required
 @geraetewart_required
 def fahrzeug_neu():
     wehren = lade_alle_wehren()
@@ -1529,7 +1555,6 @@ def fahrzeug_neu():
     )
 
 @app.route("/fahrzeuge")
-@login_required
 @geraetewart_required
 def fahrzeuge_verwalten():
     aktive_wehr = get_aktive_wehr_id()
@@ -1563,7 +1588,7 @@ def fahrzeuge_verwalten():
     return render_template("fahrzeuge_verwalten.html", fahrzeuge=fahrzeuge)
 
 @app.route("/mitglieder")
-@login_required
+@kleiderkammer_required
 def mitglieder():
     aktive_wehr = get_aktive_wehr_id()
     suche = request.args.get("suche", "").strip()
@@ -1624,8 +1649,7 @@ def mitglieder():
     )
 
 @app.route("/mitglieder/neu", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def mitglied_neu():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -1777,12 +1801,9 @@ def dienstgrad_fuer_mitglied(grad, geschlecht):
 
 
 @app.route("/mitglieder/<int:id>/dienstgrad", methods=["POST"])
-@geraetewart_required
+@kleiderkammer_required
 def mitglied_dienstgrad_speichern(id):
     aktive_wehr = get_aktive_wehr_id()
-    if not aktive_wehr and current_user.role != "admin":
-        abort(403)
-
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
     sperre = " FOR UPDATE" if USING_POSTGRES else ""
@@ -1861,7 +1882,7 @@ def mitglied_dienstgrad_speichern(id):
 
 
 @app.route("/mitglieder/<int:id>")
-@login_required
+@kleiderkammer_required
 def mitglied_detail(id):
     aktive_wehr = get_aktive_wehr_id()
     bereich = request.args.get("bereich", "Einsatzkleidung")
@@ -2042,10 +2063,7 @@ def mitglied_detail(id):
 
     kleidung_liste = cursor.fetchall()
 
-    kann_dienstgrad_bearbeiten = mitglied["aktiv"] and (
-        current_user.role == "admin" or
-        (current_user.role == "geraetewart" and aktive_wehr == mitglied["wehr_id"])
-    )
+    kann_dienstgrad_bearbeiten = mitglied["aktiv"]
     dienstgrade = []
     if kann_dienstgrad_bearbeiten:
         db_execute(cursor, """
@@ -2073,8 +2091,7 @@ def mitglied_detail(id):
     )
 
 @app.route("/mitglieder/<int:id>/kleidung/hinzufuegen", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def mitglied_kleidung_hinzufuegen(id):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -2250,8 +2267,7 @@ def mitglied_kleidung_hinzufuegen(id):
     )
 
 @app.route("/kleidung/<int:id>/eintrag-entfernen", methods=["POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidung_eintrag_entfernen(id):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -2444,8 +2460,7 @@ def kleidung_eintrag_entfernen(id):
         verbindung.close()
 
 @app.route("/kleidung/<int:id>/bearbeiten", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidung_bearbeiten(id):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -2568,8 +2583,7 @@ def kleidung_bearbeiten(id):
     )
 
 @app.route("/kleidung/neu", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidung_neu():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -2684,8 +2698,7 @@ def kleidung_neu():
     )
 
 @app.route("/kleidung/<int:id>/ausgeben", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidung_ausgeben(id):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -2863,8 +2876,7 @@ def kleidung_ausgeben(id):
     )
 
 @app.route("/kleidung/<int:id>/zurueckgeben", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidung_zurueckgeben(id):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -2998,8 +3010,7 @@ def kleidung_zurueckgeben(id):
     )
 
 @app.route("/kleidung/<int:id>/waesche", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidung_zur_waesche(id):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -3147,8 +3158,7 @@ def kleidung_zur_waesche(id):
     )
 
 @app.route("/kleidung/<int:id>/waesche/zurueck", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidung_aus_waesche_zurueck(id):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -3296,7 +3306,7 @@ def kleidung_aus_waesche_zurueck(id):
     )
 
 @app.route("/kleidung")
-@login_required
+@kleiderkammer_required
 def kleidung():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -3462,7 +3472,7 @@ def kleidung():
     )
 
 @app.route("/kleidung/dienstgradabzeichen", methods=["GET", "POST"])
-@login_required
+@kleiderkammer_required
 def dienstgradabzeichen():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -3477,11 +3487,6 @@ def dienstgradabzeichen():
     # Bestände speichern
     # ---------------------------------------------------------
     if request.method == "POST":
-
-        # Nur Admin und Gerätewart dürfen Bestände ändern
-        if current_user.role not in ["admin", "geraetewart"]:
-            verbindung.close()
-            abort(403)
 
         try:
             if not USING_POSTGRES:
@@ -3624,8 +3629,7 @@ def dienstgradabzeichen():
     )
 
 @app.route("/kleidung/arten", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidungsarten_verwalten():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -3755,8 +3759,7 @@ def kleidungsarten_verwalten():
     )
 
 @app.route("/kleidung/arten/neu", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidungsart_neu():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -3898,8 +3901,7 @@ def kleidungsart_neu():
     )
 
 @app.route("/kleidung/<int:id>/aussondern", methods=["GET", "POST"])
-@login_required
-@geraetewart_required
+@kleiderkammer_required
 def kleidung_aussondern(id):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -4071,7 +4073,7 @@ def kleidung_aussondern(id):
     )
 
 @app.route("/kleidung/ausgesondert")
-@login_required
+@kleiderkammer_required
 def kleidung_ausgesondert():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -4520,7 +4522,7 @@ def geraet_status_wechseln(id):
     return redirect(url_for("geraet_bearbeiten", id=id))
 
 @app.route("/geraet/<int:id>")
-@login_required
+@pruefansicht_required
 def geraet_detail(id):
     filter_suche = request.args.get("suche", "")
     filter_fahrzeug = request.args.get("fahrzeug", "")
@@ -4535,6 +4537,10 @@ def geraet_detail(id):
     if geraet is None:
         verbindung.close()
         return f"Gerät mit ID {id} nicht gefunden."
+
+    if not darf_geraet_sehen(geraet):
+        verbindung.close()
+        abort(403)
 
     db_execute(cursor, """
         SELECT *
@@ -4575,7 +4581,7 @@ def geraet_detail(id):
     )
 
 @app.route("/pruefauftrag")
-@login_required
+@pruefansicht_required
 def pruefauftrag():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -4814,7 +4820,7 @@ def geraet_pruefung_abschliessen(id):
     )
 
 @app.route("/pruefprotokoll/<int:id>")
-@login_required
+@pruefansicht_required
 def pruefprotokoll_detail(id):
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
@@ -4823,6 +4829,7 @@ def pruefprotokoll_detail(id):
         SELECT 
              p.*,
              g.name AS geraet_name,
+             g.wehr_id AS geraet_wehr_id,
              g.interne_nummer,
              g.barcode,
              g.hersteller,
@@ -4844,6 +4851,10 @@ def pruefprotokoll_detail(id):
         verbindung.close()
         return "Prüfprotokoll nicht gefunden."
 
+    if not darf_geraet_sehen({"wehr_id": protokoll["geraet_wehr_id"]}):
+        verbindung.close()
+        abort(403)
+
     db_execute(cursor, """
         SELECT *
         FROM pruefpunkt_ergebnisse
@@ -4861,15 +4872,16 @@ def pruefprotokoll_detail(id):
     )
 
 @app.route("/pruefprotokoll/<int:id>/pdf")
-@login_required
+@pruefansicht_required
 def pruefprotokoll_pdf_oeffnen(id):
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
 
     db_execute(cursor, """
-        SELECT pdf_dateiname
-        FROM pruefprotokolle
-        WHERE id = ?
+        SELECT p.pdf_dateiname, g.wehr_id
+        FROM pruefprotokolle p
+        JOIN geraete g ON g.id = p.geraet_id
+        WHERE p.id = ?
     """, (id,))
     protokoll = cursor.fetchone()
 
@@ -4877,6 +4889,9 @@ def pruefprotokoll_pdf_oeffnen(id):
 
     if not protokoll or not protokoll["pdf_dateiname"]:
         return "Kein PDF vorhanden."
+
+    if not darf_geraet_sehen(protokoll):
+        abort(403)
 
     supabase_url = os.environ.get("SUPABASE_URL")
     supabase_key = os.environ.get("SUPABASE_SERVICE_KEY")
@@ -4911,7 +4926,7 @@ def pruefprotokoll_pdf_oeffnen(id):
     return redirect(signed_url)
 
 @app.route("/barcode_suche")
-@login_required
+@geraetewart_required
 def barcode_suche():
     barcode = request.args.get("barcode", "").strip()
     aktive_wehr = get_aktive_wehr_id()
@@ -4942,7 +4957,7 @@ def barcode_suche():
     return render_template("barcode_suche.html", barcode=barcode, geraet=gefundenes_geraet)
 
 @app.route("/barcode_sammeln", methods=["GET", "POST"])
-@login_required
+@geraetewart_required
 def barcode_sammeln():
     if "barcode_liste" not in session:
         session["barcode_liste"] = []
@@ -5008,7 +5023,7 @@ def barcode_sammeln():
     )
 
 @app.route("/barcode_sammeln/loeschen/<int:id>")
-@login_required
+@geraetewart_required
 def barcode_sammeln_loeschen(id):
     if "barcode_liste" in session:
         session["barcode_liste"] = [
@@ -5021,7 +5036,6 @@ def barcode_sammeln_loeschen(id):
 
 
 @app.route("/barcode_sammeln/alle_in_pruefung", methods=["POST"])
-@login_required
 @geraetewart_required
 def barcode_sammeln_alle_in_pruefung():
     if "barcode_liste" not in session or not session["barcode_liste"]:
@@ -5064,7 +5078,7 @@ def barcode_sammeln_alle_in_pruefung():
 
 
 @app.route("/barcode_sammeln/leeren")
-@login_required
+@geraetewart_required
 def barcode_sammeln_leeren():
     session["barcode_liste"] = []
     session.modified = True
@@ -5102,7 +5116,6 @@ def pruefstellen_verwalten():
     )
 
 @app.route("/fahrzeug/<schluessel>/bearbeiten", methods=["GET", "POST"])
-@login_required
 @geraetewart_required
 def fahrzeug_bearbeiten(schluessel):
     aktive_wehr = get_aktive_wehr_id()

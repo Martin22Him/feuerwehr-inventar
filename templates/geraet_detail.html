@@ -20,6 +20,7 @@
     {% endif %}
 
     <p>
+        {% if geraete_bearbeiten %}
         <a href="{{ url_for(
             'geraete',
             suche=suche,
@@ -30,6 +31,9 @@
         </a>
         |
         <a href="/geraet/{{ geraet['id'] }}/bearbeiten">Gerät bearbeiten</a>
+        {% else %}
+            <a href="{{ url_for('prueftermine') }}">← Zurück zu den Prüfterminen</a>
+        {% endif %}
     </p>
 </div>
 

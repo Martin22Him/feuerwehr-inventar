@@ -4,29 +4,37 @@
 
 {% block content %}
 
-<div class="box">
-    <h2>Willkommen</h2>
-    <p>
-        Diese Anwendung dient zur Verwaltung der Gerätschaften, zur Überwachung von Prüfterminen und zur Dokumentation laufender Prüfprozesse.
-    </p>
-</div>
+<h2>Startseite</h2>
 
-<div class="box">
-    <h3>Prüfauftrag / Geräte in Prüfung</h3>
-    <p>
-        Hier können Geräte per Barcode oder Auswahl gesammelt zur Prüfung angemeldet und als laufender Prüfauftrag verwaltet werden.
-    </p>
-    <a href="/pruefauftrag" class="nav-button" style="display:inline-block; width:auto;">Zur Übersicht</a>
-</div>
+{% if kleiderkammer_zugriff %}
+<section class="box" aria-labelledby="start-kleiderkammer">
+    <h3 id="start-kleiderkammer">Kleiderkammer</h3>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <a href="{{ url_for('kleidung') }}" class="nav-button">Kleidung</a>
+        <a href="{{ url_for('mitglieder') }}" class="nav-button">Mitglieder</a>
+        <a href="{{ url_for('dienstgradabzeichen') }}" class="nav-button">Dienstgradabzeichen</a>
+    </div>
+</section>
+{% endif %}
 
-<div class="box">
-    <h3>Geräte hinzufügen</h3>
-    <p>Hier kannst du neue Geräte direkt in die Datenbank eintragen.</p>
-    <a href="/geraet/neu" class="nav-button" style="display:inline-block; width:auto;">Neues Gerät anlegen</a>
-</div>
+{% if geraete_bearbeiten %}
+<section class="box" aria-labelledby="start-geraete">
+    <h3 id="start-geraete">Geräte &amp; Fahrzeuge</h3>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <a href="{{ url_for('geraete') }}" class="nav-button">Gerätschaften</a>
+        <a href="{{ url_for('geraet_neu') }}" class="nav-button">Gerät hinzufügen</a>
+        <a href="{{ url_for('fahrzeuge_verwalten') }}" class="nav-button">Fahrzeuge verwalten</a>
+    </div>
+</section>
+{% endif %}
 
+{% if pruefungen_ansehen %}
 <div class="box">
     <h3>Prüftermin-Übersicht</h3>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <a href="{{ url_for('prueftermine') }}" class="nav-button">Alle Prüftermine</a>
+        <a href="{{ url_for('pruefauftrag') }}" class="nav-button">Geräte in Prüfung</a>
+    </div>
 
     <div style="display: flex; gap: 15px; flex-wrap: wrap; margin-bottom: 20px;">
     <div style="background-color: #f8d7da; padding: 15px; border-radius: 8px; min-width: 180px;">
@@ -78,5 +86,7 @@
         </table>
     </div>
 </div>
+
+{% endif %}
 
 {% endblock %}
