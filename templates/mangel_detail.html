@@ -3,10 +3,12 @@
 {% block content %}
 <section class="box">
     <a href="{{ url_for('maengel_liste', status='erledigt' if meldung.status == 'Erledigt' else None) }}">← Zurück zu den Mängelmeldungen</a>
-    <h2>{{ meldung.geraet_name }}{% if meldung.interne_nummer %} · {{ meldung.interne_nummer }}{% endif %}</h2>
+    <h2>{{ meldung.objektart }} · {{ meldung.geraet_name }}{% if meldung.interne_nummer %} · {{ meldung.interne_nummer }}{% endif %}</h2>
     <p>{{ meldung.wehr_name }} · gemeldet von {{ meldung.melder }} am {{ meldung.erstellt_am }}</p>
     {% if meldung.vorhandenes_geraet %}
         <p><a href="{{ url_for('geraet_detail', id=meldung.vorhandenes_geraet) }}">Gerätedetails</a></p>
+    {% elif meldung.vorhandenes_fahrzeug and fahrzeugdetails_verlinken %}
+        <p><a href="{{ url_for('fahrzeug', name=meldung.vorhandenes_fahrzeug) }}">Fahrzeugdetails</a></p>
     {% endif %}
     <h3>Gemeldeter Mangel</h3>
     <p style="white-space:pre-wrap; overflow-wrap:anywhere;">{{ meldung.beschreibung }}</p>

@@ -7,19 +7,19 @@
         <a href="{{ url_for('maengel_liste') }}" {% if not erledigt %}aria-current="page"{% endif %}>Offen und in Bearbeitung</a> ·
         <a href="{{ url_for('maengel_liste', status='erledigt') }}" {% if erledigt %}aria-current="page"{% endif %}>Erledigt</a>
         {% if current_user.role == 'admin' %}
-            · <a href="{{ url_for('maengel_empfaenger') }}">E-Mail-Empfänger verwalten</a>
+            · <a href="{{ url_for('benutzer_liste') }}">E-Mail-Adressen in der Benutzerverwaltung</a>
         {% endif %}
     </p>
     {% if meldungen %}
     <div class="table-wrapper">
         <table class="inventar-tabelle">
             <thead>
-                <tr><th>Gerät</th><th>Wehr</th><th>Status</th><th>Gemeldet am</th><th>Details</th></tr>
+                <tr><th>Gerät oder Fahrzeug</th><th>Wehr</th><th>Status</th><th>Gemeldet am</th><th>Details</th></tr>
             </thead>
             <tbody>
             {% for meldung in meldungen %}
                 <tr>
-                    <td>{{ meldung.geraet_name }}{% if meldung.interne_nummer %} · {{ meldung.interne_nummer }}{% endif %}</td>
+                    <td>{{ meldung.objektart }} · {{ meldung.geraet_name }}{% if meldung.interne_nummer %} · {{ meldung.interne_nummer }}{% endif %}</td>
                     <td>{{ meldung.wehr_name }}</td>
                     <td>{{ meldung.status }}</td>
                     <td>{{ meldung.erstellt_am }}</td>
