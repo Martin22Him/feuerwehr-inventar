@@ -1425,22 +1425,25 @@ def geraet_loeschen(id):
                 WHERE type = 'table' AND name IN ('pruefhistorie', 'pruefprotokolle')
             """)
             tabellen = {row["name"] for row in cursor.fetchall()}
-        sperrgrund = None
-        if geraet["pruefstatus"] == "in Prüfung":
-            sperrgrund = "Für dieses Gerät läuft noch eine Prüfung."
+        laufende_pruefung = geraet["pruefstatus"] == "in Prüfung"
+        hat_pruefdaten = False
         for tabelle in sorted(tabellen):
             # Die Namen stammen ausschließlich aus der festen Liste oben.
             db_execute(cursor, f"SELECT 1 FROM {tabelle} WHERE geraet_id = ? LIMIT 1", (id,))
             if cursor.fetchone():
-                sperrgrund = "Für dieses Gerät sind Prüfdaten hinterlegt. Bewahre es als außer Dienst gestellt auf."
+                hat_pruefdaten = True
                 break
 
-        if request.method == "GET":
-            return render_template("geraet_loeschen.html", geraet=geraet, sperrgrund=sperrgrund)
-        if sperrgrund or request.form.get("bestaetigen") != "1":
+        if request.method == "GET" or laufende_pruefung or request.form.get("bestaetigen") != "1":
+            status = 200
+            if request.method == "POST":
+                status = 409 if laufende_pruefung else 400
             return render_template(
-                "geraet_loeschen.html", geraet=geraet, sperrgrund=sperrgrund
-            ), 409 if sperrgrund else 400
+                "geraet_loeschen.html",
+                geraet=geraet,
+                laufende_pruefung=laufende_pruefung,
+                hat_pruefdaten=hat_pruefdaten,
+            ), status
 
         db_execute(cursor, "DELETE FROM geraete WHERE id = ?" + wehr_filter, params)
         verbindung.commit()
