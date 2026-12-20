@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Gerät löschen{% endblock %}
+
+{% block content %}
+<section class="box">
+    <h2>Gerät endgültig löschen</h2>
+    <p><strong>{{ geraet.name }}</strong>{% if geraet.interne_nummer %} · Interne Nummer {{ geraet.interne_nummer }}{% endif %}</p>
+    {% if sperrgrund %}
+        <p role="status">{{ sperrgrund }}</p>
+    {% else %}
+        <p>Das Gerät wird dauerhaft aus dem Inventar entfernt.</p>
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" name="bestaetigen" value="1" class="nav-button"
+                    style="display:inline-block; background:#a12026; color:#fff; cursor:pointer;">
+                Endgültig löschen
+            </button>
+        </form>
+    {% endif %}
+    <a href="{{ url_for('geraete_ausser_dienst') }}">{{ 'Zurück' if sperrgrund else 'Abbrechen' }}</a>
+</section>
+{% endblock %}

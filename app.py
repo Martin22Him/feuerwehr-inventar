@@ -1397,6 +1397,59 @@ def geraete_ausser_dienst():
         daten=daten
     )
 
+@app.route("/geraet/<int:id>/loeschen", methods=["GET", "POST"])
+@geraetewart_required
+def geraet_loeschen(id):
+    aktive_wehr = get_aktive_wehr_id()
+    verbindung = hole_db_verbindung()
+    cursor = verbindung.cursor()
+    sperre = " FOR UPDATE" if USING_POSTGRES and request.method == "POST" else ""
+    wehr_filter = " AND wehr_id = ?" if aktive_wehr else ""
+    params = (id, aktive_wehr) if aktive_wehr else (id,)
+    try:
+        if not USING_POSTGRES and request.method == "POST":
+            cursor.execute("BEGIN IMMEDIATE")
+
+        db_execute(cursor, """
+            SELECT id, name, interne_nummer, pruefstatus FROM geraete
+            WHERE id = ? AND LOWER(CAST(aktiv AS TEXT)) IN ('false', 'f', '0')
+        """ + wehr_filter + sperre, params)
+        geraet = cursor.fetchone()
+        if not geraet:
+            abort(404)
+
+        tabellen = {"pruefhistorie", "pruefprotokolle"}
+        if not USING_POSTGRES:
+            db_execute(cursor, """
+                SELECT name FROM sqlite_master
+                WHERE type = 'table' AND name IN ('pruefhistorie', 'pruefprotokolle')
+            """)
+            tabellen = {row["name"] for row in cursor.fetchall()}
+        sperrgrund = None
+        if geraet["pruefstatus"] == "in Prüfung":
+            sperrgrund = "Für dieses Gerät läuft noch eine Prüfung."
+        for tabelle in sorted(tabellen):
+            # Die Namen stammen ausschließlich aus der festen Liste oben.
+            db_execute(cursor, f"SELECT 1 FROM {tabelle} WHERE geraet_id = ? LIMIT 1", (id,))
+            if cursor.fetchone():
+                sperrgrund = "Für dieses Gerät sind Prüfdaten hinterlegt. Bewahre es als außer Dienst gestellt auf."
+                break
+
+        if request.method == "GET":
+            return render_template("geraet_loeschen.html", geraet=geraet, sperrgrund=sperrgrund)
+        if sperrgrund or request.form.get("bestaetigen") != "1":
+            return render_template(
+                "geraet_loeschen.html", geraet=geraet, sperrgrund=sperrgrund
+            ), 409 if sperrgrund else 400
+
+        db_execute(cursor, "DELETE FROM geraete WHERE id = ?" + wehr_filter, params)
+        verbindung.commit()
+        flash("Gerät wurde endgültig gelöscht.", "success")
+        return redirect(url_for("geraete_ausser_dienst"))
+    finally:
+        verbindung.close()
+
+
 @app.route("/prueftermine")
 @pruefansicht_required
 def prueftermine():
