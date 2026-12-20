@@ -9,6 +9,7 @@
 
     <p>
         <a href="/fahrzeug/{{ schluessel }}/bearbeiten">Fahrzeuginfos bearbeiten</a>
+        · <a href="{{ url_for('fahrzeug_mangel_melden', id=fahrzeugdaten.id) }}">Mangel melden</a>
     </p>
 
     {% if typ == "fahrzeug" %}

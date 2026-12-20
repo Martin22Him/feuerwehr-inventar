@@ -437,6 +437,23 @@ def initialisiere_datenbank():
         )
     """)
 
+    if USING_POSTGRES:
+        db_execute(cursor, "ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT")
+        db_execute(cursor, """
+            ALTER TABLE maengelmeldungen ADD COLUMN IF NOT EXISTS objektart TEXT NOT NULL DEFAULT 'Gerät'
+                CHECK (objektart IN ('Gerät', 'Fahrzeug'))
+        """)
+    else:
+        db_execute(cursor, "PRAGMA table_info(users)")
+        if not any(spalte["name"] == "email" for spalte in cursor.fetchall()):
+            db_execute(cursor, "ALTER TABLE users ADD COLUMN email TEXT")
+        db_execute(cursor, "PRAGMA table_info(maengelmeldungen)")
+        if not any(spalte["name"] == "objektart" for spalte in cursor.fetchall()):
+            db_execute(cursor, """
+                ALTER TABLE maengelmeldungen ADD COLUMN objektart TEXT NOT NULL DEFAULT 'Gerät'
+                    CHECK (objektart IN ('Gerät', 'Fahrzeug'))
+            """)
+
     admin_username = os.environ.get("ADMIN_USERNAME")
     admin_password = os.environ.get("ADMIN_PASSWORD")
 
@@ -886,6 +903,30 @@ def logout():
     flash("Du wurdest abgemeldet.", "info")
     return redirect(url_for("login"))
 
+def normalisierte_benutzer_email():
+    email = request.form.get("email", "").strip()
+    if not email:
+        return None
+    return validate_email(email, check_deliverability=False, allow_smtputf8=False).normalized
+
+
+def sperre_maengel_empfaenger_wehr(cursor, role, email, aktiv, wehr_id):
+    if USING_POSTGRES and role == "geraetewart" and email and aktiv:
+        db_execute(cursor, "SELECT id FROM wehren WHERE id = ? FOR NO KEY UPDATE", (wehr_id,))
+
+
+def pruefe_maengel_empfaengerlimit(cursor, role, email, aktiv, wehr_id):
+    if role != "geraetewart" or not email or not aktiv:
+        return
+    db_execute(cursor, """
+        SELECT COUNT(DISTINCT LOWER(email)) AS anzahl FROM users
+        WHERE wehr_id = ? AND role = 'geraetewart'
+          AND LOWER(CAST(is_active AS TEXT)) IN ('true', 't', '1') AND email IS NOT NULL
+    """, (wehr_id,))
+    if cursor.fetchone()["anzahl"] > 4:
+        raise ValueError("Für diese Wehr sind bereits vier Empfänger für Mängelmeldungen hinterlegt.")
+
+
 @app.route("/benutzer")
 @login_required
 @admin_required
@@ -897,6 +938,7 @@ def benutzer_liste():
         SELECT 
             u.id,
             u.username,
+            u.email,
             u.role,
             u.is_active,
             u.created_at,
@@ -907,9 +949,20 @@ def benutzer_liste():
     """)
 
     benutzer = cursor.fetchall()
+    db_execute(cursor, """
+        SELECT e.email, w.name AS wehr_name FROM maengel_empfaenger e
+        JOIN wehren w ON w.id = e.wehr_id
+        WHERE NOT EXISTS (
+            SELECT 1 FROM users u WHERE u.wehr_id = e.wehr_id AND u.role = 'geraetewart'
+                AND LOWER(CAST(u.is_active AS TEXT)) IN ('true', 't', '1')
+                AND LOWER(u.email) = LOWER(e.email)
+        )
+        ORDER BY w.name, e.email
+    """)
+    fruehere_empfaenger = cursor.fetchall()
     verbindung.close()
 
-    return render_template("benutzer.html", benutzer=benutzer)
+    return render_template("benutzer.html", benutzer=benutzer, fruehere_empfaenger=fruehere_empfaenger)
 
 
 @app.route("/benutzer/neu", methods=["GET", "POST"])
@@ -932,21 +985,31 @@ def benutzer_neu():
             cursor = verbindung.cursor()
 
             try:
+                email = normalisierte_benutzer_email()
+                sperre_maengel_empfaenger_wehr(cursor, role, email, is_active, wehr_id)
                 db_execute(cursor, """
-                    INSERT INTO users (username, password_hash, role, is_active, wehr_id)
-                    VALUES (?, ?, ?, ?, ?)
+                    INSERT INTO users (username, password_hash, role, is_active, wehr_id, email)
+                    VALUES (?, ?, ?, ?, ?, ?)
                 """, (
                     username,
                     generate_password_hash(password),
                     role,
                     is_active,
-                    wehr_id
+                    wehr_id,
+                    email,
                 ))
+                pruefe_maengel_empfaengerlimit(cursor, role, email, is_active, wehr_id)
 
                 verbindung.commit()
                 flash("Benutzer wurde angelegt.", "success")
                 return redirect(url_for("benutzer_liste"))
 
+            except EmailNotValidError:
+                verbindung.rollback()
+                flash("Bitte gib eine gültige E-Mail-Adresse ein.", "danger")
+            except ValueError as fehler:
+                verbindung.rollback()
+                flash(str(fehler), "danger")
             except Exception:
                 verbindung.rollback()
                 flash("Benutzer konnte nicht angelegt werden. Existiert der Name bereits?", "danger")
@@ -971,7 +1034,7 @@ def benutzer_bearbeiten(id):
     cursor = verbindung.cursor()
 
     db_execute(cursor, """
-        SELECT id, username, role, is_active, wehr_id, created_at
+        SELECT id, username, role, is_active, wehr_id, created_at, email
         FROM users
         WHERE id = ?
     """, (id,))
@@ -1003,25 +1066,36 @@ def benutzer_bearbeiten(id):
             return redirect(url_for("benutzer_bearbeiten", id=id))
 
         try:
+            email = normalisierte_benutzer_email() if "email" in request.form else benutzer["email"]
+            sperre_maengel_empfaenger_wehr(cursor, role, email, is_active, wehr_id)
             db_execute(cursor, """
                 UPDATE users
                 SET username = ?,
                     role = ?,
                     wehr_id = ?,
-                    is_active = ?
+                    is_active = ?,
+                    email = ?
                 WHERE id = ?
             """, (
                 username,
                 role,
                 wehr_id,
                 is_active,
+                email,
                 id
             ))
+            pruefe_maengel_empfaengerlimit(cursor, role, email, is_active, wehr_id)
 
             verbindung.commit()
             flash("Benutzer wurde aktualisiert.", "success")
             return redirect(url_for("benutzer_liste"))
 
+        except EmailNotValidError:
+            verbindung.rollback()
+            flash("Bitte gib eine gültige E-Mail-Adresse ein.", "danger")
+        except ValueError as fehler:
+            verbindung.rollback()
+            flash(str(fehler), "danger")
         except Exception:
             verbindung.rollback()
             flash("Benutzer konnte nicht gespeichert werden. Existiert der Benutzername bereits?", "danger")
@@ -5343,7 +5417,7 @@ def maengel_mails_senden(meldung_id):
     cursor = verbindung.cursor()
     try:
         db_execute(cursor, """
-            SELECT v.id, v.email, m.geraet_name, m.interne_nummer
+            SELECT v.id, v.email, m.geraet_name, m.interne_nummer, m.objektart
             FROM maengel_mailversand v
             JOIN maengelmeldungen m ON m.id = v.meldung_id
             WHERE v.meldung_id = ? AND v.gesendet_am IS NULL
@@ -5377,8 +5451,8 @@ def maengel_mails_senden(meldung_id):
                         "to": [job["email"]],
                         "subject": "Neue Mängelmeldung in der Feuerwehr-Inventarsoftware",
                         "text": (
-                            f"Ein Mangel wurde für {job['geraet_name']} gemeldet.\n"
-                            f"Interne Nummer: {job['interne_nummer'] or '–'}\n\n"
+                            f"Ein Mangel wurde gemeldet: {job['objektart']} {job['geraet_name']}.\n"
+                            f"Kennung: {job['interne_nummer'] or '–'}\n\n"
                             f"Meldung öffnen: {link}"
                         ),
                     },
@@ -5404,6 +5478,9 @@ def maengel_mails_senden(meldung_id):
 @app.route("/maengel/melden")
 @pruefansicht_required
 def mangel_geraet_auswaehlen():
+    fahrzeug_id = request.args.get("fahrzeug_id", type=int)
+    if fahrzeug_id:
+        return redirect(url_for("fahrzeug_mangel_melden", id=fahrzeug_id))
     geraet_id = request.args.get("geraet_id", type=int)
     if geraet_id:
         return redirect(url_for("mangel_melden", id=geraet_id))
@@ -5416,12 +5493,24 @@ def mangel_geraet_auswaehlen():
         WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
     """ + filter_wehr + " ORDER BY g.name, g.interne_nummer, g.id",
         (aktive_wehr,) if aktive_wehr else ())
-    return render_template("mangel_melden.html", geraete=geraete_liste.to_dict(orient="records"))
+    fahrzeuge = lese_dataframe("""
+        SELECT g.id, g.name, g.kennzeichen, w.name AS wehr_name
+        FROM fahrzeuge g JOIN wehren w ON w.id = g.wehr_id
+        WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
+    """ + filter_wehr + " ORDER BY g.name, g.id", (aktive_wehr,) if aktive_wehr else ())
+    return render_template(
+        "mangel_melden.html", geraete=geraete_liste.to_dict(orient="records"),
+        fahrzeuge=fahrzeuge.to_dict(orient="records"),
+    )
 
 
 @app.route("/geraet/<int:id>/mangel", methods=["GET", "POST"])
+@app.route("/fahrzeug/<int:id>/mangel", methods=["GET", "POST"],
+           defaults={"fahrzeug": True}, endpoint="fahrzeug_mangel_melden")
 @pruefansicht_required
-def mangel_melden(id):
+def mangel_melden(id, fahrzeug=False):
+    objektart = "Fahrzeug" if fahrzeug else "Gerät"
+    endpoint = "fahrzeug_mangel_melden" if fahrzeug else "mangel_melden"
     aktive_wehr = get_aktive_wehr_id()
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
@@ -5431,12 +5520,15 @@ def mangel_melden(id):
     try:
         wehr_filter = " AND wehr_id = ?" if aktive_wehr else ""
         params = (id, aktive_wehr) if aktive_wehr else (id,)
-        db_execute(cursor, """
-            SELECT id, name, interne_nummer, wehr_id FROM geraete
+        quelle = (
+            "SELECT id, name, kennzeichen AS kennung, wehr_id FROM fahrzeuge" if fahrzeug
+            else "SELECT id, name, interne_nummer AS kennung, wehr_id FROM geraete"
+        )
+        db_execute(cursor, quelle + """
             WHERE id = ? AND LOWER(CAST(aktiv AS TEXT)) IN ('true', 't', '1')
         """ + wehr_filter, params)
-        geraet = cursor.fetchone()
-        if not geraet:
+        objekt = cursor.fetchone()
+        if not objekt:
             abort(404)
         if request.method == "POST":
             if not re.fullmatch(r"[A-Za-z0-9_-]{32}", meldungsschluessel):
@@ -5446,31 +5538,37 @@ def mangel_melden(id):
             else:
                 db_execute(cursor, """
                     INSERT INTO maengelmeldungen
-                        (meldungsschluessel, wehr_id, geraet_id, geraet_name, interne_nummer, melder, beschreibung)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                        (meldungsschluessel, wehr_id, geraet_id, geraet_name, interne_nummer, melder, beschreibung, objektart)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (meldungsschluessel) DO NOTHING RETURNING id
-                """, (meldungsschluessel, geraet["wehr_id"], id, geraet["name"] or "Gerät",
-                      geraet["interne_nummer"], current_user.username, beschreibung))
+                """, (meldungsschluessel, objekt["wehr_id"], id, objekt["name"] or objektart,
+                      objekt["kennung"], current_user.username, beschreibung, objektart))
                 neu = cursor.fetchone()
                 if not neu:
                     flash("Diese Mängelmeldung wurde bereits gespeichert.", "success")
-                    return redirect(url_for("mangel_melden", id=id))
+                    return redirect(url_for(endpoint, id=id))
                 meldung_id = neu["id"]
                 db_execute(cursor, """
                     INSERT INTO maengel_mailversand (meldung_id, email)
-                    SELECT ?, email FROM maengel_empfaenger WHERE wehr_id = ?
-                """, (meldung_id, geraet["wehr_id"]))
+                    SELECT ?, MIN(email) FROM users
+                    WHERE wehr_id = ? AND role = 'geraetewart'
+                      AND LOWER(CAST(is_active AS TEXT)) IN ('true', 't', '1')
+                      AND email IS NOT NULL AND TRIM(email) <> ''
+                    GROUP BY LOWER(email)
+                    ORDER BY LOWER(email)
+                    LIMIT 4
+                """, (meldung_id, objekt["wehr_id"]))
                 hat_empfaenger = cursor.rowcount > 0
                 verbindung.commit()
 
                 if hat_empfaenger and maengel_versand_konfiguriert():
                     maengel_versand_pool.submit(maengel_mails_senden, meldung_id)
                 flash("Deine Mängelmeldung wurde gespeichert.", "success")
-                return redirect(url_for("mangel_melden", id=id))
+                return redirect(url_for(endpoint, id=id))
     finally:
         verbindung.close()
     return render_template(
-        "mangel_melden.html", geraet=geraet, beschreibung=beschreibung,
+        "mangel_melden.html", objekt=objekt, objektart=objektart, beschreibung=beschreibung,
         meldungsschluessel=meldungsschluessel, fehler=fehler
     ), 400 if fehler else 200
 
@@ -5481,7 +5579,7 @@ def maengel_liste():
     aktive_wehr = get_aktive_wehr_id()
     erledigt = request.args.get("status") == "erledigt"
     sql = """
-        SELECT m.id, m.geraet_name, m.interne_nummer, m.status, m.erstellt_am, w.name AS wehr_name
+        SELECT m.id, m.objektart, m.geraet_name, m.interne_nummer, m.status, m.erstellt_am, w.name AS wehr_name
         FROM maengelmeldungen m JOIN wehren w ON w.id = m.wehr_id
     """
     sql += " WHERE m.status = 'Erledigt'" if erledigt else " WHERE m.status <> 'Erledigt'"
@@ -5504,9 +5602,10 @@ def mangel_detail(id):
     fehler = None
     try:
         db_execute(cursor, """
-            SELECT m.*, w.name AS wehr_name, g.id AS vorhandenes_geraet
+            SELECT m.*, w.name AS wehr_name, g.id AS vorhandenes_geraet, f.schluessel AS vorhandenes_fahrzeug
             FROM maengelmeldungen m JOIN wehren w ON w.id = m.wehr_id
-            LEFT JOIN geraete g ON g.id = m.geraet_id AND g.wehr_id = m.wehr_id
+            LEFT JOIN geraete g ON m.objektart = 'Gerät' AND g.id = m.geraet_id AND g.wehr_id = m.wehr_id
+            LEFT JOIN fahrzeuge f ON m.objektart = 'Fahrzeug' AND f.id = m.geraet_id AND f.wehr_id = m.wehr_id
             WHERE m.id = ?
         """ + wehr_filter, params)
         meldung = cursor.fetchone()
@@ -5550,61 +5649,14 @@ def mangel_detail(id):
     return render_template(
         "mangel_detail.html", meldung=meldung, statuswerte=MAENGEL_STATUS, mails=mails,
         versand_konfiguriert=maengel_versand_konfiguriert(), fehler=fehler,
+        fahrzeugdetails_verlinken=bool(aktive_wehr),
     ), 409 if fehler else 200
 
 
-@app.route("/maengel/empfaenger", methods=["GET", "POST"])
+@app.route("/maengel/empfaenger")
 @admin_required
 def maengel_empfaenger():
-    aktive_wehr = get_aktive_wehr_id()
-    empfaenger = []
-    fehler = None
-    if aktive_wehr:
-        verbindung = hole_db_verbindung()
-        cursor = verbindung.cursor()
-        try:
-            if request.method == "POST":
-                if request.form.get("wehr_id", type=int) != int(aktive_wehr):
-                    abort(409)
-                empfaenger = [zeile.strip() for zeile in request.form.get("adressen", "").splitlines() if zeile.strip()]
-                try:
-                    empfaenger = list(dict.fromkeys(
-                        validate_email(adresse, check_deliverability=False, allow_smtputf8=False).normalized
-                        for adresse in empfaenger
-                    ))
-                except EmailNotValidError:
-                    fehler = "Bitte gib pro Zeile eine gültige E-Mail-Adresse ein."
-                if len(empfaenger) > 4:
-                    fehler = "Pro Wehr sind bis zu vier Empfänger möglich."
-                if not fehler:
-                    if not USING_POSTGRES:
-                        cursor.execute("BEGIN IMMEDIATE")
-                    sperre = " FOR UPDATE" if USING_POSTGRES else ""
-                    db_execute(cursor, "SELECT id FROM wehren WHERE id = ?" + sperre, (aktive_wehr,))
-                    if not cursor.fetchone():
-                        abort(404)
-                    db_execute(cursor, "DELETE FROM maengel_empfaenger WHERE wehr_id = ?", (aktive_wehr,))
-                    for adresse in empfaenger:
-                        db_execute(cursor, """
-                            INSERT INTO maengel_empfaenger (wehr_id, email) VALUES (?, ?)
-                        """, (aktive_wehr, adresse))
-                    verbindung.commit()
-                    flash("E-Mail-Empfänger wurden gespeichert.", "success")
-                    return redirect(url_for("maengel_empfaenger"))
-            else:
-                db_execute(cursor, """
-                    SELECT email FROM maengel_empfaenger WHERE wehr_id = ? ORDER BY email
-                """, (aktive_wehr,))
-                empfaenger = [eintrag["email"] for eintrag in cursor.fetchall()]
-        finally:
-            verbindung.close()
-    elif request.method == "POST":
-        abort(400)
-
-    return render_template(
-        "maengel_empfaenger.html", aktive_wehr=aktive_wehr, adressen="\n".join(empfaenger),
-        versand_konfiguriert=maengel_versand_konfiguriert(), fehler=fehler,
-    ), 400 if fehler else 200
+    return redirect(url_for("benutzer_liste"))
 
 
 @app.route("/geraet/<int:id>")

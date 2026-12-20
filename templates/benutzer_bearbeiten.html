@@ -6,6 +6,10 @@
 
 <div class="box">
     <h2>Benutzer bearbeiten</h2>
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ meldung }}</p>
+    {% endfor %}
+
 
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -13,6 +17,13 @@
         <p>
             <label>Benutzername:</label><br>
             <input type="text" name="username" value="{{ benutzer['username'] }}" required>
+        </p>
+
+        <p>
+            <label for="email">E-Mail-Adresse</label><br>
+            <input id="email" type="email" name="email" maxlength="254"
+                   value="{{ request.form.get('email', benutzer.email or "") }}">
+            <small>Aktive Gerätewarte mit einer Adresse erhalten Mängelmeldungen ihrer Wehr.</small>
         </p>
 
         <p>
