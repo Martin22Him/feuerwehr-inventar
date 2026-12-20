@@ -5585,7 +5585,23 @@ def mangel_geraet_auswaehlen():
 def kleidung_mangel_melden():
     aktive_wehr = get_aktive_wehr_id()
     schluessel = request.form.get("meldungsschluessel") or token_urlsafe(24)
-    name = request.form.get("kleidungsstueck", "").strip()
+    auswahl = request.form.get("kleidungsart_id", "").strip()
+    freitext = request.form.get("kleidungsstueck", "").strip()
+    kleidungsgruppen = {}
+    if aktive_wehr:
+        kleidungsarten = lese_dataframe("""
+            SELECT id, bezeichnung, bereich FROM kleidungsarten
+            WHERE aktiv = TRUE
+            ORDER BY CASE WHEN bereich = 'Einsatzkleidung' THEN 0 ELSE 1 END,
+                     bereich, sortierung, bezeichnung, id
+        """).to_dict(orient="records")
+        for art in kleidungsarten:
+            kleidungsgruppen.setdefault(art["bereich"], []).append(art)
+    auswahl_namen = {
+        str(art["id"]): art["bezeichnung"]
+        for gruppe in kleidungsgruppen.values() for art in gruppe
+    }
+    name = auswahl_namen.get(auswahl) if auswahl else freitext
     kennung = request.form.get("kennung", "").strip()
     beschreibung = request.form.get("beschreibung", "").strip()
     fehler = None
@@ -5594,7 +5610,9 @@ def kleidung_mangel_melden():
             fehler = "Bitte wähle die Wehr und prüfe das Formular erneut."
         elif not re.fullmatch(r"[A-Za-z0-9_-]{32}", schluessel):
             abort(400)
-        elif not (name or kennung) or len(name) > 150 or len(kennung) > 100 or not 1 <= len(beschreibung) <= 2000:
+        elif auswahl and auswahl not in auswahl_namen:
+            fehler = "Diese Kleidungsart ist nicht mehr verfügbar. Bitte wähle erneut."
+        elif not (name or kennung) or len(freitext) > 150 or len(kennung) > 100 or not 1 <= len(beschreibung) <= 2000:
             fehler = "Bitte gib das Kleidungsstück oder seine Kennung an und beschreibe den Mangel in höchstens 2.000 Zeichen."
         else:
             verbindung = hole_db_verbindung()
@@ -5607,7 +5625,8 @@ def kleidung_mangel_melden():
 
     return render_template(
         "mangel_melden.html", kategorie="kleidung", wehr_id=aktive_wehr, meldungsschluessel=schluessel,
-        kleidungsstueck=name, kennung=kennung, beschreibung=beschreibung, fehler=fehler,
+        kleidungsgruppen=kleidungsgruppen, kleidungsart_id=auswahl,
+        kleidungsstueck=freitext, kennung=kennung, beschreibung=beschreibung, fehler=fehler,
     ), 400 if fehler else 200
 
 
