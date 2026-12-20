@@ -25,6 +25,18 @@
         margin-top: 8px;
     }
 
+    .mitglied-status-form {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin: 10px 0;
+    }
+
+    .mitglied-status-form input[type="number"] {
+        width: 5rem;
+    }
+
     .dienstgrad-form {
         display: grid;
         grid-template-columns: minmax(0, 2fr) minmax(9rem, 1fr);
@@ -232,6 +244,7 @@
             </h1>
 
             <div class="mitglied-meta">
+                {% if not mitglied.aktiv %}<div><strong>Inaktives Mitglied</strong></div>{% endif %}
 
                 <div>
                     <strong>Spindnummer:</strong>
@@ -251,13 +264,90 @@
 
 
         <div>
-            <a href="{{ url_for('mitglieder') }}">
+            <a href="{{ url_for('mitglieder', status='inaktiv' if not mitglied.aktiv else None) }}">
                 ← Zurück zur Mitgliederliste
             </a>
         </div>
 
     </div>
 
+
+    {% if mitglied.aktiv or mitglied.spindnummer %}
+    <section class="dienstgrad-box" aria-labelledby="spind-und-austritt">
+        <h2 id="spind-und-austritt">Spind und Mitgliedsstatus</h2>
+        {% if mitglied.aktiv %}
+            {% if freie_spinde %}
+                <form class="mitglied-status-form" method="post" action="{{ url_for('mitglied_status_speichern', id=mitglied.id) }}">
+                    <input type="hidden" name="bisheriger_spind" value="{{ mitglied.spindnummer or '' }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="bereich" value="{{ bereich }}">
+                    <label for="neuer-spind">Freien Spind auswählen</label>
+                    <select id="neuer-spind" name="spindnummer" required>
+                        <option value="">Bitte auswählen</option>
+                        {% for spind in freie_spinde %}<option value="{{ spind.nummer }}">{{ spind.nummer }}</option>{% endfor %}
+                    </select>
+                    <button name="aktion" value="spindwechsel">Spind wechseln</button>
+                </form>
+            {% else %}
+                <p>Derzeit ist kein freier Spind erfasst.</p>
+            {% endif %}
+            <details>
+                <summary>Austritt erfassen</summary>
+                <p>Das Mitglied wechselt in die Liste der inaktiven Mitglieder. Offene Rückgaben bleiben dort sichtbar.</p>
+                <form class="mitglied-status-form" method="post" action="{{ url_for('mitglied_status_speichern', id=mitglied.id) }}">
+                    <input type="hidden" name="bisheriger_spind" value="{{ mitglied.spindnummer or '' }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="bereich" value="{{ bereich }}">
+                    {% if mitglied.spindnummer %}
+                        <label><input type="checkbox" name="spind_freigeben" value="1"> Spind ist geräumt und kann freigegeben werden</label>
+                    {% endif %}
+                    <button name="aktion" value="austritt">Mitglied inaktiv setzen</button>
+                </form>
+            </details>
+        {% endif %}
+        {% if mitglied.spindnummer %}
+            <form class="mitglied-status-form" method="post" action="{{ url_for('mitglied_status_speichern', id=mitglied.id) }}">
+                <input type="hidden" name="bisheriger_spind" value="{{ mitglied.spindnummer or '' }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="bereich" value="{{ bereich }}">
+                <button name="aktion" value="spind_freigeben">Geräumten Spind freigeben</button>
+            </form>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if not mitglied.aktiv %}
+    <section class="dienstgrad-box" aria-labelledby="offene-rueckgaben">
+        <h2 id="offene-rueckgaben">Offene Rückgaben</h2>
+        {% if offene_kleidung %}
+            <ul>
+            {% for gruppe in offene_kleidung %}
+                <li><a href="{{ url_for('mitglied_detail', id=mitglied.id, bereich=gruppe.bereich) }}">{{ gruppe.bereich }}</a>
+                    · {{ gruppe.anzahl }} offen</li>
+            {% endfor %}
+            </ul>
+        {% endif %}
+        {% for abzeichen in offene_abzeichen %}
+            <p><strong>{{ abzeichen.bezeichnung }}</strong> · {{ abzeichen.anzahl // 2 }} Paar{% if abzeichen.anzahl % 2 %} + 1 Stück{% endif %}</p>
+            <form class="mitglied-status-form" method="post" action="{{ url_for('mitglied_abzeichen_zurueckgeben', id=mitglied.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="bereich" value="{{ bereich }}">
+                <input type="hidden" name="bestand_id" value="{{ abzeichen.bestand_id }}">
+                <input type="hidden" name="anzahl_bisher" value="{{ abzeichen.anzahl }}">
+                {% if abzeichen.anzahl >= 2 %}
+                    <label for="paare-{{ abzeichen.bestand_id }}">Zurückgegebene Paare</label>
+                    <input id="paare-{{ abzeichen.bestand_id }}" type="number" name="paare"
+                           min="1" max="{{ abzeichen.anzahl // 2 }}" step="1" required>
+                    <button type="submit">Paare zurückbuchen</button>
+                {% endif %}
+                <button name="komplett" value="1" formnovalidate>Alle Abzeichen dieser Art zurückbuchen</button>
+            </form>
+        {% endfor %}
+        {% if not offene_kleidung and not offene_abzeichen %}
+            <p>Alle Rückgaben sind erledigt.</p>
+        {% endif %}
+    </section>
+    {% endif %}
 
     <div class="dienstgrad-box">
 
@@ -361,7 +451,7 @@
 
         <h2>{{ bereich }}</h2>
 
-        {% if kleiderkammer_zugriff %}
+        {% if kleiderkammer_zugriff and mitglied.aktiv %}
 
             <a href="{{ url_for(
                 'mitglied_kleidung_hinzufuegen',
@@ -473,10 +563,10 @@
                                 <button type="submit">Ausgabe bestätigen</button>
                             </form>
                         {% elif item["aktiv"] and item["status"] == "Ausgegeben" %}
-                            {% if not item["darf_entfernt_werden"] %}
-                                <a href="{{ url_for('kleidung_zurueckgeben', id=item.id) }}">Zurückgeben</a>
+                            {% if not item["darf_entfernt_werden"] or not mitglied.aktiv %}
+                                <a href="{{ url_for('kleidung_zurueckgeben', id=item.id, von='mitglied') }}">Zurückgeben</a>
                             {% endif %}
-                            {% if waesche_erlaubt(item["bezeichnung"], item["bereich"]) %}
+                            {% if mitglied.aktiv and waesche_erlaubt(item["bezeichnung"], item["bereich"]) %}
                                 <a href="{{ url_for('kleidung_zur_waesche', id=item.id) }}">Zur Wäsche</a>
                             {% endif %}
                         {% elif item["aktiv"] and item["status"] == "Zur Wäsche" %}
@@ -514,7 +604,7 @@
                             </form>
 
 
-                        {% elif item["status"] == "Ausgegeben" %}
+                        {% elif mitglied.aktiv and item["status"] == "Ausgegeben" %}
 
                             <a
                                 href="{{ url_for(

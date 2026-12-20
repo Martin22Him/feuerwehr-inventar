@@ -18,6 +18,14 @@
         flex-wrap: wrap;
     }
 
+    .mitglieder-actions[aria-label] {
+        margin-bottom: 14px;
+    }
+
+    .mitglieder-actions a[aria-current="page"] {
+        font-weight: 700;
+    }
+
     .mitglieder-suche {
         display: flex;
         gap: 10px;
@@ -72,7 +80,13 @@
         </div>
     </div>
 
+    <nav class="mitglieder-actions" aria-label="Mitgliederstatus">
+        <a href="{{ url_for('mitglieder', suche=suche or None) }}" {% if not inaktiv %}aria-current="page"{% endif %}>Aktive Mitglieder</a>
+        <a href="{{ url_for('mitglieder', status='inaktiv', suche=suche or None) }}" {% if inaktiv %}aria-current="page"{% endif %}>Inaktive Mitglieder</a>
+    </nav>
+
     <form method="GET" class="mitglieder-suche">
+        {% if inaktiv %}<input type="hidden" name="status" value="inaktiv">{% endif %}
         <input
             type="text"
             name="suche"
@@ -85,7 +99,7 @@
         </button>
 
         {% if suche %}
-            <a href="{{ url_for('mitglieder') }}">
+            <a href="{{ url_for('mitglieder', status='inaktiv' if inaktiv else None) }}">
                 Suche zurücksetzen
             </a>
         {% endif %}
@@ -97,6 +111,7 @@
                 <tr>
                     <th>Name</th>
                     <th>Spindnummer</th>
+                    {% if inaktiv %}<th>Offene Rückgaben</th>{% endif %}
                     <th>Details</th>
                 </tr>
             </thead>
@@ -113,6 +128,14 @@
                             {{ mitglied["spindnummer"] or "-" }}
                         </td>
 
+                        {% if inaktiv %}
+                        <td>
+                            {% if mitglied.offene_kleidung or mitglied.offene_abzeichen %}
+                                {{ mitglied.offene_kleidung }} Kleidungsstücke ·
+                                {{ mitglied.offene_abzeichen // 2 }} Paar Abzeichen{% if mitglied.offene_abzeichen % 2 %} + 1 Stück{% endif %}
+                            {% else %}Keine{% endif %}
+                        </td>
+                        {% endif %}
                         <td>
                             <a href="{{ url_for('mitglied_detail', id=mitglied['id']) }}">
                                 Details
@@ -121,7 +144,7 @@
                     </tr>
                 {% else %}
                     <tr>
-                        <td colspan="3" class="mitglieder-leer">
+                        <td colspan="{{ 4 if inaktiv else 3 }}" class="mitglieder-leer">
                             Keine Mitglieder gefunden.
                         </td>
                     </tr>
