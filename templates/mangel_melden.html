@@ -22,10 +22,23 @@
             {% if kategorie == 'kleidung' %}
                 <input type="hidden" name="wehr_id" value="{{ wehr_id }}">
                 <p><strong>Kleidung · {{ aktive_wehr_name }}</strong></p>
-                <p>Gib das Kleidungsstück oder seine Kennung an.</p>
-                <p><label for="kleidungsstueck">Kleidungsstück</label><br>
+                <p><label for="kleidungsart-id">Kleidungsstück auswählen</label><br>
+                    <select id="kleidungsart-id" name="kleidungsart_id" style="max-width:100%;">
+                        <option value="">Bitte auswählen</option>
+                        {% for bereich, arten in kleidungsgruppen.items() %}
+                            <optgroup label="{{ bereich }}">
+                                {% for art in arten %}
+                                    <option value="{{ art.id }}" {% if art.id|string == kleidungsart_id %}selected{% endif %}>
+                                        {{ art.bezeichnung }}
+                                    </option>
+                                {% endfor %}
+                            </optgroup>
+                        {% endfor %}
+                    </select>
+                </p>
+                <p><label for="kleidungsstueck">Anderes Kleidungsstück (falls es in der Liste fehlt)</label><br>
                     <input id="kleidungsstueck" name="kleidungsstueck" maxlength="150"
-                           value="{{ kleidungsstueck }}" placeholder="z. B. Einsatzjacke TH"></p>
+                           value="{{ kleidungsstueck }}"></p>
                 <p><label for="kennung">Interne Nummer oder Barcode</label><br>
                     <input id="kennung" name="kennung" maxlength="100" value="{{ kennung }}"></p>
             {% endif %}
