@@ -97,11 +97,18 @@
 </div>
 {% endif %}
 
-{% if offene_maengel is defined and offene_maengel is not none %}
+{% if pruefungen_ansehen %}
 <section class="box" aria-labelledby="start-maengel">
     <h3 id="start-maengel">Mängelmeldungen</h3>
-    <p>{{ offene_maengel }} offene oder in Bearbeitung befindliche Meldungen</p>
-    <a href="{{ url_for('maengel_liste') }}" class="nav-button" style="display:inline-block;">Mängel bearbeiten</a>
+    {% if offene_maengel is defined and offene_maengel is not none %}
+        <p>{{ offene_maengel }} offene oder in Bearbeitung befindliche Meldungen</p>
+    {% endif %}
+    <div class="start-karte-links">
+        <a href="{{ url_for('mangel_geraet_auswaehlen') }}" class="start-hauptlink">Mangel melden</a>
+        {% if geraete_bearbeiten %}
+            <a href="{{ url_for('maengel_liste') }}">Mängel bearbeiten</a>
+        {% endif %}
+    </div>
 </section>
 {% endif %}
 
