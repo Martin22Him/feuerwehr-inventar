@@ -6,10 +6,13 @@
 <section class="box">
     <h2>Gerät endgültig löschen</h2>
     <p><strong>{{ geraet.name }}</strong>{% if geraet.interne_nummer %} · Interne Nummer {{ geraet.interne_nummer }}{% endif %}</p>
-    {% if sperrgrund %}
-        <p role="status">{{ sperrgrund }}</p>
+    {% if laufende_pruefung %}
+        <p role="status">Für dieses Gerät läuft noch eine Prüfung.</p>
     {% else %}
         <p>Das Gerät wird dauerhaft aus dem Inventar entfernt.</p>
+        {% if hat_pruefdaten %}
+            <p>Für dieses Gerät sind Prüfdaten hinterlegt. Nach dem Löschen entfällt der Zugriff über die Gerätedetails.</p>
+        {% endif %}
         <form method="post">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <button type="submit" name="bestaetigen" value="1" class="nav-button"
@@ -18,6 +21,6 @@
             </button>
         </form>
     {% endif %}
-    <a href="{{ url_for('geraete_ausser_dienst') }}">{{ 'Zurück' if sperrgrund else 'Abbrechen' }}</a>
+    <a href="{{ url_for('geraete_ausser_dienst') }}">{{ 'Zurück' if laufende_pruefung else 'Abbrechen' }}</a>
 </section>
 {% endblock %}
