@@ -233,6 +233,9 @@ def initialisiere_datenbank():
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
 
+    if not USING_POSTGRES:
+        cursor.execute("BEGIN IMMEDIATE")
+
     if USING_POSTGRES:
         db_execute(cursor, """
             CREATE TABLE IF NOT EXISTS users (
@@ -441,18 +444,40 @@ def initialisiere_datenbank():
         db_execute(cursor, "ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT")
         db_execute(cursor, """
             ALTER TABLE maengelmeldungen ADD COLUMN IF NOT EXISTS objektart TEXT NOT NULL DEFAULT 'Gerät'
-                CHECK (objektart IN ('Gerät', 'Fahrzeug'))
+                CHECK (objektart IN ('Gerät', 'Fahrzeug', 'Kleidung'))
+        """)
+        db_execute(cursor, """
+            DO $$
+            BEGIN
+                IF EXISTS (
+                    SELECT 1 FROM pg_constraint
+                    WHERE conrelid = 'maengelmeldungen'::regclass
+                      AND conname = 'maengelmeldungen_objektart_check'
+                      AND position('Kleidung' IN pg_get_constraintdef(oid)) = 0
+                ) THEN
+                    ALTER TABLE maengelmeldungen DROP CONSTRAINT maengelmeldungen_objektart_check;
+                    ALTER TABLE maengelmeldungen ADD CONSTRAINT maengelmeldungen_objektart_check
+                        CHECK (objektart IN ('Gerät', 'Fahrzeug', 'Kleidung'));
+                END IF;
+            END $$;
         """)
     else:
         db_execute(cursor, "PRAGMA table_info(users)")
         if not any(spalte["name"] == "email" for spalte in cursor.fetchall()):
             db_execute(cursor, "ALTER TABLE users ADD COLUMN email TEXT")
-        db_execute(cursor, "PRAGMA table_info(maengelmeldungen)")
-        if not any(spalte["name"] == "objektart" for spalte in cursor.fetchall()):
+        db_execute(cursor, "SELECT sql FROM sqlite_master WHERE name = 'maengelmeldungen'")
+        tabellendefinition = cursor.fetchone()["sql"]
+        if "'Kleidung'" not in tabellendefinition:
+            hat_objektart = "objektart" in tabellendefinition
+            if hat_objektart:
+                db_execute(cursor, "ALTER TABLE maengelmeldungen RENAME COLUMN objektart TO objektart_alt")
             db_execute(cursor, """
                 ALTER TABLE maengelmeldungen ADD COLUMN objektart TEXT NOT NULL DEFAULT 'Gerät'
-                    CHECK (objektart IN ('Gerät', 'Fahrzeug'))
+                    CHECK (objektart IN ('Gerät', 'Fahrzeug', 'Kleidung'))
             """)
+            if hat_objektart:
+                db_execute(cursor, "UPDATE maengelmeldungen SET objektart = objektart_alt")
+                db_execute(cursor, "ALTER TABLE maengelmeldungen DROP COLUMN objektart_alt")
 
     admin_username = os.environ.get("ADMIN_USERNAME")
     admin_password = os.environ.get("ADMIN_PASSWORD")
@@ -1381,19 +1406,20 @@ def pruefpunkt_bearbeiten(id):
 @app.route("/")
 @login_required
 def startseite():
-    if current_user.role not in PRUEFANSICHT_ROLLEN or (
-        current_user.role != "admin" and not current_user.wehr_id
-    ):
+    aktive_wehr = get_aktive_wehr_id()
+    if current_user.role != "admin" and not aktive_wehr:
         return render_template("start.html")
 
-    aktive_wehr = get_aktive_wehr_id()
     offene_maengel = None
-    if current_user.role in GERAETE_ROLLEN:
-        sql = "SELECT COUNT(*) AS anzahl FROM maengelmeldungen WHERE status <> 'Erledigt'"
+    if current_user.role in MAENGEL_BEARBEITER_ROLLEN:
+        sql = "SELECT COUNT(*) AS anzahl FROM maengelmeldungen m WHERE m.status <> 'Erledigt'"
         offene_maengel = int(lese_dataframe(
-            sql + (" AND wehr_id = ?" if aktive_wehr else ""),
+            sql + maengel_bearbeitungsfilter() + (" AND m.wehr_id = ?" if aktive_wehr else ""),
             (aktive_wehr,) if aktive_wehr else (),
         ).iloc[0]["anzahl"])
+
+    if current_user.role not in PRUEFANSICHT_ROLLEN:
+        return render_template("start.html", offene_maengel=offene_maengel)
 
     df = lade_geraete_aus_db()
 
@@ -5399,6 +5425,18 @@ def geraet_status_wechseln(id):
 
     return redirect(url_for("geraet_bearbeiten", id=id))
 
+MAENGEL_MELDER_ROLLEN = (*PRUEFANSICHT_ROLLEN, "kleiderkammerwart")
+MAENGEL_BEARBEITER_ROLLEN = (*GERAETE_ROLLEN, "kleiderkammerwart")
+
+
+def maengel_bearbeitungsfilter():
+    if current_user.role == "kleiderkammerwart":
+        return " AND m.objektart = 'Kleidung'"
+    if current_user.role == "geraetewart":
+        return " AND m.objektart IN ('Gerät', 'Fahrzeug')"
+    return ""
+
+
 MAENGEL_STATUS = ("Offen", "In Bearbeitung", "Erledigt")
 maengel_versand_pool = ThreadPoolExecutor(max_workers=2)
 
@@ -5476,33 +5514,101 @@ def maengel_mails_senden(meldung_id):
         verbindung.close()
 
 
-@app.route("/maengel/melden")
-@pruefansicht_required
-def mangel_geraet_auswaehlen():
-    fahrzeug_id = request.args.get("fahrzeug_id", type=int)
-    if fahrzeug_id:
-        return redirect(url_for("fahrzeug_mangel_melden", id=fahrzeug_id))
-    geraet_id = request.args.get("geraet_id", type=int)
-    if geraet_id:
-        return redirect(url_for("mangel_melden", id=geraet_id))
+def speichere_mangel(verbindung, cursor, schluessel, wehr_id, objekt_id, name, kennung, beschreibung, objektart):
+    db_execute(cursor, """
+        INSERT INTO maengelmeldungen
+            (meldungsschluessel, wehr_id, geraet_id, geraet_name, interne_nummer, melder, beschreibung, objektart)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (meldungsschluessel) DO NOTHING RETURNING id
+    """, (schluessel, wehr_id, objekt_id, name or objektart, kennung,
+          current_user.username, beschreibung, objektart))
+    neu = cursor.fetchone()
+    if not neu:
+        flash("Diese Mängelmeldung wurde bereits gespeichert.", "success")
+        return
 
+    meldung_id = neu["id"]
+    rolle = "kleiderkammerwart" if objektart == "Kleidung" else "geraetewart"
+    limit = "" if objektart == "Kleidung" else " LIMIT 4"
+    db_execute(cursor, """
+        INSERT INTO maengel_mailversand (meldung_id, email)
+        SELECT ?, MIN(email) FROM users
+        WHERE wehr_id = ? AND role = ?
+          AND LOWER(CAST(is_active AS TEXT)) IN ('true', 't', '1')
+          AND email IS NOT NULL AND TRIM(email) <> ''
+        GROUP BY LOWER(email)
+        ORDER BY LOWER(email)
+    """ + limit, (meldung_id, wehr_id, rolle))
+    hat_empfaenger = cursor.rowcount > 0
+    verbindung.commit()
+    if hat_empfaenger and maengel_versand_konfiguriert():
+        maengel_versand_pool.submit(maengel_mails_senden, meldung_id)
+    flash("Deine Mängelmeldung wurde gespeichert.", "success")
+
+
+@app.route("/maengel/melden")
+@rollen_required(*MAENGEL_MELDER_ROLLEN, wehr_erforderlich=True)
+def mangel_geraet_auswaehlen():
+    kategorie = request.args.get("kategorie")
+    if kategorie == "kleidung":
+        return redirect(url_for("kleidung_mangel_melden"))
+
+    geraet_id = request.args.get("geraet_id", type=int)
+    fahrzeug_id = request.args.get("fahrzeug_id", type=int)
+    daten = []
+    if kategorie in ("geraet", "fahrzeug") or geraet_id or fahrzeug_id:
+        if current_user.role not in PRUEFANSICHT_ROLLEN:
+            abort(403)
+        if fahrzeug_id:
+            return redirect(url_for("fahrzeug_mangel_melden", id=fahrzeug_id))
+        if geraet_id:
+            return redirect(url_for("mangel_melden", id=geraet_id))
+
+        aktive_wehr = get_aktive_wehr_id()
+        quelle = (
+            "SELECT g.id, g.name, g.kennzeichen AS kennung, w.name AS wehr_name FROM fahrzeuge g"
+            if kategorie == "fahrzeug" else
+            "SELECT g.id, g.name, g.interne_nummer AS kennung, w.name AS wehr_name FROM geraete g"
+        )
+        filter_wehr = " AND g.wehr_id = ?" if aktive_wehr else ""
+        daten = lese_dataframe(quelle + """
+            JOIN wehren w ON w.id = g.wehr_id
+            WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
+        """ + filter_wehr + " ORDER BY g.name, g.id",
+            (aktive_wehr,) if aktive_wehr else ()).to_dict(orient="records")
+
+    return render_template("mangel_melden.html", kategorie=kategorie, daten=daten)
+
+
+@app.route("/maengel/melden/kleidung", methods=["GET", "POST"])
+@rollen_required(*MAENGEL_MELDER_ROLLEN, wehr_erforderlich=True)
+def kleidung_mangel_melden():
     aktive_wehr = get_aktive_wehr_id()
-    filter_wehr = " AND g.wehr_id = ?" if aktive_wehr else ""
-    geraete_liste = lese_dataframe("""
-        SELECT g.id, g.name, g.interne_nummer, w.name AS wehr_name
-        FROM geraete g JOIN wehren w ON w.id = g.wehr_id
-        WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
-    """ + filter_wehr + " ORDER BY g.name, g.interne_nummer, g.id",
-        (aktive_wehr,) if aktive_wehr else ())
-    fahrzeuge = lese_dataframe("""
-        SELECT g.id, g.name, g.kennzeichen, w.name AS wehr_name
-        FROM fahrzeuge g JOIN wehren w ON w.id = g.wehr_id
-        WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
-    """ + filter_wehr + " ORDER BY g.name, g.id", (aktive_wehr,) if aktive_wehr else ())
+    schluessel = request.form.get("meldungsschluessel") or token_urlsafe(24)
+    name = request.form.get("kleidungsstueck", "").strip()
+    kennung = request.form.get("kennung", "").strip()
+    beschreibung = request.form.get("beschreibung", "").strip()
+    fehler = None
+    if request.method == "POST":
+        if not aktive_wehr or request.form.get("wehr_id", type=int) != int(aktive_wehr):
+            fehler = "Bitte wähle die Wehr und prüfe das Formular erneut."
+        elif not re.fullmatch(r"[A-Za-z0-9_-]{32}", schluessel):
+            abort(400)
+        elif not (name or kennung) or len(name) > 150 or len(kennung) > 100 or not 1 <= len(beschreibung) <= 2000:
+            fehler = "Bitte gib das Kleidungsstück oder seine Kennung an und beschreibe den Mangel in höchstens 2.000 Zeichen."
+        else:
+            verbindung = hole_db_verbindung()
+            try:
+                speichere_mangel(verbindung, verbindung.cursor(), schluessel, aktive_wehr, 0,
+                                 name or "Kleidungsstück", kennung or None, beschreibung, "Kleidung")
+            finally:
+                verbindung.close()
+            return redirect(url_for("kleidung_mangel_melden"))
+
     return render_template(
-        "mangel_melden.html", geraete=geraete_liste.to_dict(orient="records"),
-        fahrzeuge=fahrzeuge.to_dict(orient="records"),
-    )
+        "mangel_melden.html", kategorie="kleidung", wehr_id=aktive_wehr, meldungsschluessel=schluessel,
+        kleidungsstueck=name, kennung=kennung, beschreibung=beschreibung, fehler=fehler,
+    ), 400 if fehler else 200
 
 
 @app.route("/geraet/<int:id>/mangel", methods=["GET", "POST"])
@@ -5537,34 +5643,8 @@ def mangel_melden(id, fahrzeug=False):
             if not 1 <= len(beschreibung) <= 2000:
                 fehler = "Bitte beschreibe den Mangel in höchstens 2.000 Zeichen."
             else:
-                db_execute(cursor, """
-                    INSERT INTO maengelmeldungen
-                        (meldungsschluessel, wehr_id, geraet_id, geraet_name, interne_nummer, melder, beschreibung, objektart)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT (meldungsschluessel) DO NOTHING RETURNING id
-                """, (meldungsschluessel, objekt["wehr_id"], id, objekt["name"] or objektart,
-                      objekt["kennung"], current_user.username, beschreibung, objektart))
-                neu = cursor.fetchone()
-                if not neu:
-                    flash("Diese Mängelmeldung wurde bereits gespeichert.", "success")
-                    return redirect(url_for(endpoint, id=id))
-                meldung_id = neu["id"]
-                db_execute(cursor, """
-                    INSERT INTO maengel_mailversand (meldung_id, email)
-                    SELECT ?, MIN(email) FROM users
-                    WHERE wehr_id = ? AND role = 'geraetewart'
-                      AND LOWER(CAST(is_active AS TEXT)) IN ('true', 't', '1')
-                      AND email IS NOT NULL AND TRIM(email) <> ''
-                    GROUP BY LOWER(email)
-                    ORDER BY LOWER(email)
-                    LIMIT 4
-                """, (meldung_id, objekt["wehr_id"]))
-                hat_empfaenger = cursor.rowcount > 0
-                verbindung.commit()
-
-                if hat_empfaenger and maengel_versand_konfiguriert():
-                    maengel_versand_pool.submit(maengel_mails_senden, meldung_id)
-                flash("Deine Mängelmeldung wurde gespeichert.", "success")
+                speichere_mangel(verbindung, cursor, meldungsschluessel, objekt["wehr_id"],
+                                 id, objekt["name"], objekt["kennung"], beschreibung, objektart)
                 return redirect(url_for(endpoint, id=id))
     finally:
         verbindung.close()
@@ -5575,7 +5655,7 @@ def mangel_melden(id, fahrzeug=False):
 
 
 @app.route("/maengel")
-@geraetewart_required
+@rollen_required(*MAENGEL_BEARBEITER_ROLLEN, wehr_erforderlich=True)
 def maengel_liste():
     aktive_wehr = get_aktive_wehr_id()
     erledigt = request.args.get("status") == "erledigt"
@@ -5584,6 +5664,7 @@ def maengel_liste():
         FROM maengelmeldungen m JOIN wehren w ON w.id = m.wehr_id
     """
     sql += " WHERE m.status = 'Erledigt'" if erledigt else " WHERE m.status <> 'Erledigt'"
+    sql += maengel_bearbeitungsfilter()
     if aktive_wehr:
         sql += " AND m.wehr_id = ?"
     daten = lese_dataframe(sql + " ORDER BY m.id DESC", (aktive_wehr,) if aktive_wehr else ())
@@ -5593,7 +5674,7 @@ def maengel_liste():
 
 
 @app.route("/maengel/<int:id>", methods=["GET", "POST"])
-@geraetewart_required
+@rollen_required(*MAENGEL_BEARBEITER_ROLLEN, wehr_erforderlich=True)
 def mangel_detail(id):
     aktive_wehr = get_aktive_wehr_id()
     wehr_filter = " AND m.wehr_id = ?" if aktive_wehr else ""
@@ -5608,7 +5689,7 @@ def mangel_detail(id):
             LEFT JOIN geraete g ON m.objektart = 'Gerät' AND g.id = m.geraet_id AND g.wehr_id = m.wehr_id
             LEFT JOIN fahrzeuge f ON m.objektart = 'Fahrzeug' AND f.id = m.geraet_id AND f.wehr_id = m.wehr_id
             WHERE m.id = ?
-        """ + wehr_filter, params)
+        """ + wehr_filter + maengel_bearbeitungsfilter(), params)
         meldung = cursor.fetchone()
         if not meldung:
             abort(404)
@@ -5630,16 +5711,38 @@ def mangel_detail(id):
             elif request.form.get("version", type=int) != meldung["version"]:
                 fehler = "Die Meldung wurde inzwischen geändert. Prüfe den aktuellen Stand."
             else:
-                db_execute(cursor, """
-                    UPDATE maengelmeldungen
-                    SET status = ?, notiz = ?, bearbeiter = ?, version = version + 1
-                    WHERE id = ? AND wehr_id = ? AND version = ?
-                """, (status, notiz, current_user.username, id, meldung["wehr_id"], meldung["version"]))
-                if cursor.rowcount == 1:
-                    verbindung.commit()
-                    flash("Mängelmeldung gespeichert.", "success")
+                objekt_id = meldung["geraet_id"]
+                if meldung["objektart"] == "Kleidung" and "kleidung_id" in request.form:
+                    objekt_id = request.form.get("kleidung_id", type=int)
+                    if objekt_id is None or objekt_id < 0:
+                        fehler = "Bitte wähle ein Kleidungsstück aus der Liste."
+                    elif objekt_id:
+                        db_execute(cursor, """
+                            SELECT id FROM kleidung WHERE id = ? AND wehr_id = ?
+                              AND ((aktiv = TRUE AND status <> 'Vorgesehen') OR id = ?)
+                        """, (objekt_id, meldung["wehr_id"], meldung["geraet_id"]))
+                        if not cursor.fetchone():
+                            fehler = "Das Kleidungsstück gehört nicht zu dieser Wehr oder ist nicht verfügbar."
+                if not fehler:
+                    db_execute(cursor, """
+                        UPDATE maengelmeldungen
+                        SET status = ?, notiz = ?, bearbeiter = ?, geraet_id = ?, version = version + 1
+                        WHERE id = ? AND wehr_id = ? AND version = ?
+                    """, (status, notiz, current_user.username, objekt_id,
+                          id, meldung["wehr_id"], meldung["version"]))
+                    if cursor.rowcount == 1:
+                        verbindung.commit()
+                        flash("Mängelmeldung gespeichert.", "success")
                     return redirect(url_for("mangel_detail", id=id))
-                return redirect(url_for("mangel_detail", id=id))
+        kleidungsbestand = []
+        if meldung["objektart"] == "Kleidung":
+            db_execute(cursor, """
+                SELECT k.id, ka.bezeichnung, k.interne_nummer, k.barcode, k.groesse, k.status
+                FROM kleidung k JOIN kleidungsarten ka ON ka.id = k.kleidungsart_id
+                WHERE k.wehr_id = ? AND ((k.aktiv = TRUE AND k.status <> 'Vorgesehen') OR k.id = ?)
+                ORDER BY ka.bezeichnung, k.interne_nummer, k.id
+            """, (meldung["wehr_id"], meldung["geraet_id"]))
+            kleidungsbestand = cursor.fetchall()
         db_execute(cursor, """
             SELECT COUNT(*) AS gesamt, COUNT(gesendet_am) AS gesendet
             FROM maengel_mailversand WHERE meldung_id = ?
@@ -5650,7 +5753,7 @@ def mangel_detail(id):
     return render_template(
         "mangel_detail.html", meldung=meldung, statuswerte=MAENGEL_STATUS, mails=mails,
         versand_konfiguriert=maengel_versand_konfiguriert(), fehler=fehler,
-        fahrzeugdetails_verlinken=bool(aktive_wehr),
+        fahrzeugdetails_verlinken=bool(aktive_wehr), kleidungsbestand=kleidungsbestand,
     ), 409 if fehler else 200
 
 

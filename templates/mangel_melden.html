@@ -3,53 +3,65 @@
 {% block content %}
 <section class="box">
     <h2>Mangel melden</h2>
-    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
-        <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ meldung }}</p>
+    {% for kategorie_meldung, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="{{ 'alert' if kategorie_meldung == 'danger' else 'status' }}">{{ meldung }}</p>
     {% endfor %}
-    {% if objekt %}
-        <p>{{ objektart }} · <strong>{{ objekt.name }}</strong>{% if objekt.kennung %} · {{ objekt.kennung }}{% endif %}</p>
-        {% if fehler %}<p role="alert">{{ fehler }}</p>{% endif %}
+    {% if fehler %}<p role="alert">{{ fehler }}</p>{% endif %}
+
+    {% if objekt or kategorie == 'kleidung' %}
+        {% if objekt %}
+            <p>{{ objektart }} · <strong>{{ objekt.name }}</strong>{% if objekt.kennung %} · {{ objekt.kennung }}{% endif %}</p>
+        {% elif not wehr_id %}
+            <p>Wähle oben eine Wehr aus, für die du den Mangel melden möchtest.</p>
+        {% endif %}
+
+        {% if objekt or wehr_id %}
         <form method="post">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="meldungsschluessel" value="{{ meldungsschluessel }}">
+            {% if kategorie == 'kleidung' %}
+                <input type="hidden" name="wehr_id" value="{{ wehr_id }}">
+                <p><strong>Kleidung · {{ aktive_wehr_name }}</strong></p>
+                <p>Gib das Kleidungsstück oder seine Kennung an.</p>
+                <p><label for="kleidungsstueck">Kleidungsstück</label><br>
+                    <input id="kleidungsstueck" name="kleidungsstueck" maxlength="150"
+                           value="{{ kleidungsstueck }}" placeholder="z. B. Einsatzjacke TH"></p>
+                <p><label for="kennung">Interne Nummer oder Barcode</label><br>
+                    <input id="kennung" name="kennung" maxlength="100" value="{{ kennung }}"></p>
+            {% endif %}
             <p><label for="beschreibung">Was ist aufgefallen?</label></p>
             <textarea id="beschreibung" name="beschreibung" rows="5" cols="55" style="max-width:100%;"
                       required maxlength="2000">{{ beschreibung }}</textarea>
             <p><button type="submit">Mangel melden</button></p>
         </form>
-        {% if objektart == 'Gerät' %}
-            <a href="{{ url_for('geraet_detail', id=objekt.id) }}">Zurück zum Gerät</a>
-        {% else %}
-            <a href="{{ url_for('mangel_geraet_auswaehlen') }}">Geräte- und Fahrzeugauswahl</a>
         {% endif %}
-    {% else %}
-        {% if geraete %}
+        <a href="{{ url_for('mangel_geraet_auswaehlen') }}">Zur Kategorieauswahl</a>
+    {% elif kategorie in ('geraet', 'fahrzeug') %}
+        {% if daten %}
         <form method="get">
-            <label for="geraet-id">Gerät auswählen</label>
-            <select id="geraet-id" name="geraet_id" required style="max-width:100%;">
+            {% set feld = 'fahrzeug_id' if kategorie == 'fahrzeug' else 'geraet_id' %}
+            <label for="mangel-objekt">{{ 'Fahrzeug' if kategorie == 'fahrzeug' else 'Gerät' }} auswählen</label>
+            <select id="mangel-objekt" name="{{ feld }}" required style="max-width:100%;">
                 <option value="">Bitte auswählen</option>
-                {% for item in geraete %}
-                    <option value="{{ item.id }}">{{ item.name }}{% if item.interne_nummer %} · {{ item.interne_nummer }}{% endif %} · {{ item.wehr_name }}</option>
+                {% for item in daten %}
+                    <option value="{{ item.id }}">{{ item.name }}{% if item.kennung %} · {{ item.kennung }}{% endif %} · {{ item.wehr_name }}</option>
                 {% endfor %}
             </select>
             <button type="submit">Weiter</button>
         </form>
+        {% else %}
+            <p>Für die ausgewählte Wehr sind in dieser Kategorie keine aktiven Einträge vorhanden.</p>
         {% endif %}
-        {% if fahrzeuge %}
-        <form method="get" style="margin-top:16px;">
-            <label for="fahrzeug-id">Fahrzeug auswählen</label>
-            <select id="fahrzeug-id" name="fahrzeug_id" required style="max-width:100%;">
-                <option value="">Bitte auswählen</option>
-                {% for item in fahrzeuge %}
-                    <option value="{{ item.id }}">{{ item.name }}{% if item.kennzeichen %} · {{ item.kennzeichen }}{% endif %} · {{ item.wehr_name }}</option>
-                {% endfor %}
-            </select>
-            <button type="submit">Weiter</button>
-        </form>
-        {% endif %}
-        {% if not geraete and not fahrzeuge %}
-            <p>Für die ausgewählte Wehr sind keine aktiven Geräte oder Fahrzeuge vorhanden.</p>
-        {% endif %}
+        <p><a href="{{ url_for('mangel_geraet_auswaehlen') }}">Zur Kategorieauswahl</a></p>
+    {% else %}
+        <p>Woran ist der Mangel aufgetreten?</p>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            {% if pruefungen_ansehen %}
+                <a class="nav-button" href="{{ url_for('mangel_geraet_auswaehlen', kategorie='geraet') }}">Gerät</a>
+                <a class="nav-button" href="{{ url_for('mangel_geraet_auswaehlen', kategorie='fahrzeug') }}">Fahrzeug</a>
+            {% endif %}
+            <a class="nav-button" href="{{ url_for('kleidung_mangel_melden') }}">Kleidung</a>
+        </div>
     {% endif %}
 </section>
 {% endblock %}
