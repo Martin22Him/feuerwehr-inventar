@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Mangel melden{% endblock %}
+{% block content %}
+<section class="box">
+    <h2>Mangel melden</h2>
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ meldung }}</p>
+    {% endfor %}
+    {% if geraet %}
+        <p><strong>{{ geraet.name }}</strong>{% if geraet.interne_nummer %} · {{ geraet.interne_nummer }}{% endif %}</p>
+        {% if fehler %}<p role="alert">{{ fehler }}</p>{% endif %}
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="meldungsschluessel" value="{{ meldungsschluessel }}">
+            <p><label for="beschreibung">Was ist am Gerät aufgefallen?</label></p>
+            <textarea id="beschreibung" name="beschreibung" rows="5" cols="55" style="max-width:100%;"
+                      required maxlength="2000">{{ beschreibung }}</textarea>
+            <p><button type="submit">Mangel melden</button></p>
+        </form>
+        <a href="{{ url_for('geraet_detail', id=geraet.id) }}">Zurück zum Gerät</a>
+    {% elif geraete %}
+        <form method="get">
+            <label for="geraet-id">Gerät auswählen</label>
+            <select id="geraet-id" name="geraet_id" required style="max-width:100%;">
+                <option value="">Bitte auswählen</option>
+                {% for item in geraete %}
+                    <option value="{{ item.id }}">{{ item.name }}{% if item.interne_nummer %} · {{ item.interne_nummer }}{% endif %} · {{ item.wehr_name }}</option>
+                {% endfor %}
+            </select>
+            <button type="submit">Weiter</button>
+        </form>
+    {% else %}
+        <p>Für die ausgewählte Wehr sind keine aktiven Geräte vorhanden.</p>
+    {% endif %}
+</section>
+{% endblock %}

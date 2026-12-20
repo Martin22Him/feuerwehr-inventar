@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Mängelmeldungen{% endblock %}
+{% block content %}
+<section class="box">
+    <h2>Mängelmeldungen</h2>
+    <p>
+        <a href="{{ url_for('maengel_liste') }}" {% if not erledigt %}aria-current="page"{% endif %}>Offen und in Bearbeitung</a> ·
+        <a href="{{ url_for('maengel_liste', status='erledigt') }}" {% if erledigt %}aria-current="page"{% endif %}>Erledigt</a>
+        {% if current_user.role == 'admin' %}
+            · <a href="{{ url_for('maengel_empfaenger') }}">E-Mail-Empfänger verwalten</a>
+        {% endif %}
+    </p>
+    {% if meldungen %}
+    <div class="table-wrapper">
+        <table class="inventar-tabelle">
+            <thead>
+                <tr><th>Gerät</th><th>Wehr</th><th>Status</th><th>Gemeldet am</th><th>Details</th></tr>
+            </thead>
+            <tbody>
+            {% for meldung in meldungen %}
+                <tr>
+                    <td>{{ meldung.geraet_name }}{% if meldung.interne_nummer %} · {{ meldung.interne_nummer }}{% endif %}</td>
+                    <td>{{ meldung.wehr_name }}</td>
+                    <td>{{ meldung.status }}</td>
+                    <td>{{ meldung.erstellt_am }}</td>
+                    <td><a href="{{ url_for('mangel_detail', id=meldung.id) }}">Öffnen</a></td>
+                </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+        <p>{{ 'Keine erledigten Meldungen vorhanden.' if erledigt else 'Keine offenen Meldungen vorhanden.' }}</p>
+    {% endif %}
+</section>
+{% endblock %}

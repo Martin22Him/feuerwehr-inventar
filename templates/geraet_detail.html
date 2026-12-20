@@ -34,6 +34,9 @@
         {% else %}
             <a href="{{ url_for('prueftermine') }}">← Zurück zu den Prüfterminen</a>
         {% endif %}
+        {% if geraet.aktiv %}
+            · <a href="{{ url_for('mangel_melden', id=geraet.id) }}">Mangel melden</a>
+        {% endif %}
     </p>
 </div>
 

@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}E-Mail-Empfänger für Mängelmeldungen{% endblock %}
+{% block content %}
+<section class="box">
+    <a href="{{ url_for('maengel_liste') }}">← Zurück zu den Mängelmeldungen</a>
+    <h2>E-Mail-Empfänger für Gerätemängel</h2>
+    {% if fehler %}<p role="alert">{{ fehler }}</p>{% endif %}
+    {% for kategorie, text in get_flashed_messages(with_categories=true) %}
+        <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ text }}</p>
+    {% endfor %}
+    {% if aktive_wehr %}
+        <p><strong>{{ aktive_wehr_name }}</strong> · Bis zu vier Adressen für neue Meldungen dieser Wehr, einschließlich Atemschutz.</p>
+        {% if not versand_konfiguriert %}<p>Der E-Mail-Versand ist noch nicht eingerichtet. Du kannst die Empfänger bereits speichern.</p>{% endif %}
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="wehr_id" value="{{ aktive_wehr }}">
+            <p><label for="adressen">E-Mail-Adressen, eine pro Zeile</label></p>
+            <textarea id="adressen" name="adressen" rows="5" cols="55" style="max-width:100%;" maxlength="1280">{{ adressen }}</textarea>
+            <p><button type="submit">Empfänger speichern</button></p>
+        </form>
+    {% else %}
+        <p>Wähle oben eine Wehr aus, um ihre Empfänger zu bearbeiten.</p>
+    {% endif %}
+</section>
+{% endblock %}
