@@ -1647,6 +1647,7 @@ def fahrzeuge_verwalten():
 @kleiderkammer_required
 def mitglieder():
     aktive_wehr = get_aktive_wehr_id()
+    inaktiv = request.args.get("status") == "inaktiv"
     suche = request.args.get("suche", "").strip()
 
     verbindung = hole_db_verbindung()
@@ -1659,13 +1660,19 @@ def mitglieder():
             m.nachname,
             m.spindnummer,
             m.aktiv,
+            (SELECT COUNT(*) FROM kleidung k
+             WHERE k.mitglied_id = m.id AND k.wehr_id = m.wehr_id
+               AND k.aktiv = TRUE AND k.status IN ('Ausgegeben', 'Zur Wäsche')) AS offene_kleidung,
+            (SELECT COALESCE(SUM(z.anzahl), 0) FROM dienstgradabzeichen_zuordnung z
+             JOIN dienstgradabzeichen_bestand b ON b.id = z.bestand_id
+             WHERE z.mitglied_id = m.id AND b.wehr_id = m.wehr_id) AS offene_abzeichen,
             w.name AS wehr_name
         FROM mitglieder m
         LEFT JOIN wehren w ON m.wehr_id = w.id
-        WHERE m.aktiv = TRUE
+        WHERE m.aktiv = ?
     """
 
-    params = []
+    params = [not inaktiv]
 
     if aktive_wehr:
         sql += " AND m.wehr_id = ?"
@@ -1720,7 +1727,8 @@ def mitglieder():
     return render_template(
         "mitglieder.html",
         mitglieder=mitglieder_liste,
-        freie_spinde=freie_spinde,
+        freie_spinde=freie_spinde if not inaktiv else [],
+        inaktiv=inaktiv,
         suche=suche,
     )
 
@@ -2299,6 +2307,153 @@ def mitglied_dienstgrad_speichern(id):
     return redirect(url_for("mitglied_detail", id=id, bereich=request.args.get("bereich")))
 
 
+@app.route("/mitglieder/<int:id>/status", methods=["POST"])
+@kleiderkammer_required
+def mitglied_status_speichern(id):
+    aktive_wehr = get_aktive_wehr_id()
+    aktion = request.form.get("aktion")
+    if aktion not in ("spindwechsel", "spind_freigeben", "austritt"):
+        abort(400)
+
+    verbindung = hole_db_verbindung()
+    cursor = verbindung.cursor()
+    sperre = " FOR UPDATE" if USING_POSTGRES else ""
+    wehr_filter = " AND wehr_id = ?" if aktive_wehr else ""
+    params = (id, aktive_wehr) if aktive_wehr else (id,)
+    try:
+        if not USING_POSTGRES:
+            cursor.execute("BEGIN IMMEDIATE")
+
+        db_execute(cursor, "SELECT wehr_id FROM mitglieder WHERE id = ?" + wehr_filter, params)
+        ziel = cursor.fetchone()
+        if not ziel:
+            abort(404)
+        wehr_id = ziel["wehr_id"]
+
+        # Spindwechsel und Excel-Import derselben Wehr nacheinander durchführen.
+        db_execute(cursor, "SELECT id FROM wehren WHERE id = ?" + sperre, (wehr_id,))
+        if not cursor.fetchone():
+            abort(404)
+        db_execute(cursor, """
+            SELECT spindnummer, aktiv FROM mitglieder WHERE id = ? AND wehr_id = ?
+        """ + sperre, (id, wehr_id))
+        mitglied = cursor.fetchone()
+        if not mitglied:
+            abort(404)
+        bisher = mitglied["spindnummer"]
+        if (bisher or "") != request.form.get("bisheriger_spind", ""):
+            raise ValueError("Die Spindzuordnung hat sich geändert. Bitte prüfe die aktuelle Zuordnung.")
+        spind = bisher
+        aktiv = bool(mitglied["aktiv"])
+
+        if aktion == "spindwechsel":
+            if not aktiv:
+                raise ValueError("Für inaktive Mitglieder kann kein neuer Spind belegt werden.")
+            db_execute(cursor, """
+                SELECT s.nummer FROM wehr_spinde s
+                WHERE s.wehr_id = ? AND s.nummer = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM mitglieder m
+                      WHERE m.wehr_id = s.wehr_id
+                        AND LOWER(TRIM(m.spindnummer)) = LOWER(TRIM(s.nummer))
+                  )
+            """, (wehr_id, request.form.get("spindnummer", "")))
+            zielspind = cursor.fetchone()
+            if not zielspind:
+                raise ValueError("Der gewählte Spind ist nicht mehr frei.")
+            spind = zielspind["nummer"]
+            meldung = "Spindwechsel gespeichert."
+        elif aktion == "spind_freigeben":
+            spind = None
+            meldung = "Der Spind wurde freigegeben."
+        else:
+            aktiv = False
+            if request.form.get("spind_freigeben") == "1":
+                spind = None
+            meldung = "Mitglied inaktiv gesetzt. Offene Rückgaben bleiben sichtbar."
+
+        if bisher and bisher != spind:
+            db_execute(cursor, """
+                INSERT INTO wehr_spinde (wehr_id, nummer)
+                SELECT ?, ?
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM wehr_spinde
+                    WHERE wehr_id = ? AND LOWER(TRIM(nummer)) = LOWER(TRIM(?))
+                )
+                ON CONFLICT (wehr_id, nummer) DO NOTHING
+            """, (wehr_id, bisher.strip(), wehr_id, bisher))
+        db_execute(cursor, """
+            UPDATE mitglieder SET aktiv = ?, spindnummer = ? WHERE id = ? AND wehr_id = ?
+        """, (aktiv, spind, id, wehr_id))
+        verbindung.commit()
+        flash(meldung, "success")
+    except ValueError as fehler:
+        flash(str(fehler), "danger")
+    finally:
+        verbindung.close()
+
+    return redirect(url_for("mitglied_detail", id=id, bereich=request.form.get("bereich")))
+
+
+@app.route("/mitglieder/<int:id>/abzeichen-zurueck", methods=["POST"])
+@kleiderkammer_required
+def mitglied_abzeichen_zurueckgeben(id):
+    aktive_wehr = get_aktive_wehr_id()
+    bestand_id = request.form.get("bestand_id", type=int)
+    verbindung = hole_db_verbindung()
+    cursor = verbindung.cursor()
+    sperre = " FOR UPDATE" if USING_POSTGRES else ""
+    wehr_filter = " AND wehr_id = ?" if aktive_wehr else ""
+    params = (id, aktive_wehr) if aktive_wehr else (id,)
+    try:
+        if not USING_POSTGRES:
+            cursor.execute("BEGIN IMMEDIATE")
+        db_execute(cursor, """
+            SELECT wehr_id FROM mitglieder WHERE id = ? AND aktiv = FALSE
+        """ + wehr_filter + sperre, params)
+        mitglied = cursor.fetchone()
+        if not mitglied:
+            abort(404)
+        db_execute(cursor, """
+            SELECT id FROM dienstgradabzeichen_bestand WHERE id = ? AND wehr_id = ?
+        """ + sperre, (bestand_id, mitglied["wehr_id"]))
+        if not cursor.fetchone():
+            abort(404)
+        db_execute(cursor, """
+            SELECT anzahl FROM dienstgradabzeichen_zuordnung WHERE mitglied_id = ? AND bestand_id = ?
+        """, (id, bestand_id))
+        ausgabe = cursor.fetchone()
+        if not ausgabe or not ausgabe["anzahl"]:
+            raise ValueError("Für dieses Abzeichen ist keine Rückgabe mehr offen.")
+
+        bisher = ausgabe["anzahl"]
+        if request.form.get("anzahl_bisher", type=int) != bisher:
+            raise ValueError("Die offene Stückzahl hat sich geändert. Bitte prüfe die Rückgabe erneut.")
+        if request.form.get("komplett") == "1":
+            anz = bisher
+        else:
+            anz = abzeichen_stueckzahl(request.form.get("paare", ""))
+        if not 0 < anz <= bisher:
+            raise ValueError("Bitte eine gültige Anzahl ausgegebener Paare zurückbuchen.")
+        if anz == bisher:
+            db_execute(cursor, """
+                DELETE FROM dienstgradabzeichen_zuordnung WHERE mitglied_id = ? AND bestand_id = ?
+            """, (id, bestand_id))
+        else:
+            db_execute(cursor, """
+                UPDATE dienstgradabzeichen_zuordnung SET anzahl = ?
+                WHERE mitglied_id = ? AND bestand_id = ?
+            """, (bisher - anz, id, bestand_id))
+        verbindung.commit()
+        flash("Dienstgradabzeichen wurden zurückgebucht.", "success")
+    except ValueError as fehler:
+        flash(str(fehler), "danger")
+    finally:
+        verbindung.close()
+
+    return redirect(url_for("mitglied_detail", id=id, bereich=request.form.get("bereich")))
+
+
 @app.route("/mitglieder/<int:id>")
 @kleiderkammer_required
 def mitglied_detail(id):
@@ -2481,6 +2636,46 @@ def mitglied_detail(id):
     ))
 
     kleidung_liste = cursor.fetchall()
+    if not mitglied["aktiv"]:
+        kleidung_liste = [
+            k for k in kleidung_liste if k["aktiv"] and k["status"] in ("Ausgegeben", "Zur Wäsche")
+        ]
+
+    freie_spinde = []
+    offene_abzeichen = []
+    offene_kleidung = []
+    if mitglied["aktiv"]:
+        db_execute(cursor, """
+            SELECT s.nummer FROM wehr_spinde s
+            WHERE s.wehr_id = ? AND NOT EXISTS (
+                SELECT 1 FROM mitglieder m WHERE m.wehr_id = s.wehr_id
+                    AND LOWER(TRIM(m.spindnummer)) = LOWER(TRIM(s.nummer))
+            )
+            ORDER BY s.nummer
+        """, (mitglied["wehr_id"],))
+        freie_spinde = cursor.fetchall()
+    else:
+        db_execute(cursor, """
+            SELECT ka.bereich, COUNT(*) AS anzahl FROM kleidung k
+            JOIN kleidungsarten ka ON ka.id = k.kleidungsart_id
+            WHERE k.mitglied_id = ? AND k.wehr_id = ? AND k.aktiv = TRUE
+                AND k.status IN ('Ausgegeben', 'Zur Wäsche')
+            GROUP BY ka.bereich
+            ORDER BY ka.bereich
+        """, (id, mitglied["wehr_id"]))
+        offene_kleidung = cursor.fetchall()
+        db_execute(cursor, """
+            SELECT b.id AS bestand_id, z.anzahl, d.bezeichnung_maennlich, d.bezeichnung_weiblich
+            FROM dienstgradabzeichen_zuordnung z
+            JOIN dienstgradabzeichen_bestand b ON b.id = z.bestand_id
+            JOIN dienstgrade d ON d.id = b.dienstgrad_id
+            WHERE z.mitglied_id = ? AND b.wehr_id = ? AND z.anzahl > 0
+            ORDER BY d.sortierung, b.id
+        """, (id, mitglied["wehr_id"]))
+        offene_abzeichen = [
+            dict(abzeichen, bezeichnung=dienstgrad_fuer_mitglied(abzeichen, geschlecht))
+            for abzeichen in cursor.fetchall()
+        ]
 
     kann_dienstgrad_bearbeiten = mitglied["aktiv"]
     dienstgrade = []
@@ -2506,6 +2701,9 @@ def mitglied_detail(id):
         dienstgrad_bezeichnung=dienstgrad_bezeichnung,
         dienstgradabzeichen=dienstgradabzeichen,
         dienstgrade=dienstgrade,
+        freie_spinde=freie_spinde,
+        offene_kleidung=offene_kleidung,
+        offene_abzeichen=offene_abzeichen,
         kann_dienstgrad_bearbeiten=kann_dienstgrad_bearbeiten,
     )
 
@@ -3425,6 +3623,10 @@ def kleidung_zurueckgeben(id):
                 mitglied_id
             ))
 
+            if cursor.rowcount != 1:
+                flash("Das Kleidungsstück wurde bereits geändert.", "danger")
+                return redirect(url_for("kleidung"))
+
             verbindung.commit()
 
             flash(
@@ -3432,6 +3634,8 @@ def kleidung_zurueckgeben(id):
                 "success"
             )
 
+            if request.args.get("von") == "mitglied":
+                return redirect(url_for("mitglied_detail", id=mitglied_id, bereich=kleidungsstueck["bereich"]))
             return redirect(url_for("kleidung"))
 
         except Exception as e:
