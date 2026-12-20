@@ -5417,7 +5417,7 @@ def maengel_mails_senden(meldung_id):
     cursor = verbindung.cursor()
     try:
         db_execute(cursor, """
-            SELECT v.id, v.email, m.geraet_name, m.interne_nummer, m.objektart
+            SELECT v.id, v.email, m.geraet_name, m.interne_nummer, m.objektart, m.beschreibung
             FROM maengel_mailversand v
             JOIN maengelmeldungen m ON m.id = v.meldung_id
             WHERE v.meldung_id = ? AND v.gesendet_am IS NULL
@@ -5453,6 +5453,7 @@ def maengel_mails_senden(meldung_id):
                         "text": (
                             f"Ein Mangel wurde gemeldet: {job['objektart']} {job['geraet_name']}.\n"
                             f"Kennung: {job['interne_nummer'] or '–'}\n\n"
+                            f"Beschreibung:\n{job['beschreibung']}\n\n"
                             f"Meldung öffnen: {link}"
                         ),
                     },
