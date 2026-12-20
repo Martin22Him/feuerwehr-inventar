@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Mängelmeldung{% endblock %}
+{% block content %}
+<section class="box">
+    <a href="{{ url_for('maengel_liste', status='erledigt' if meldung.status == 'Erledigt' else None) }}">← Zurück zu den Mängelmeldungen</a>
+    <h2>{{ meldung.geraet_name }}{% if meldung.interne_nummer %} · {{ meldung.interne_nummer }}{% endif %}</h2>
+    <p>{{ meldung.wehr_name }} · gemeldet von {{ meldung.melder }} am {{ meldung.erstellt_am }}</p>
+    {% if meldung.vorhandenes_geraet %}
+        <p><a href="{{ url_for('geraet_detail', id=meldung.vorhandenes_geraet) }}">Gerätedetails</a></p>
+    {% endif %}
+    <h3>Gemeldeter Mangel</h3>
+    <p style="white-space:pre-wrap; overflow-wrap:anywhere;">{{ meldung.beschreibung }}</p>
+    {% if fehler %}<p role="alert">{{ fehler }}</p>{% endif %}
+    {% for kategorie, text in get_flashed_messages(with_categories=true) %}
+        <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ text }}</p>
+    {% endfor %}
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="version" value="{{ meldung.version }}">
+        <label for="status">Status</label>
+        <select id="status" name="status" required>
+            {% for status in statuswerte %}
+                <option value="{{ status }}" {% if status == meldung.status %}selected{% endif %}>{{ status }}</option>
+            {% endfor %}
+        </select>
+        <p><label for="notiz">Bearbeitungsnotiz</label></p>
+        <textarea id="notiz" name="notiz" rows="4" cols="55" style="max-width:100%;" maxlength="2000">{{ meldung.notiz }}</textarea>
+        <p><button name="aktion" value="speichern">Änderungen speichern</button></p>
+    </form>
+    {% if meldung.bearbeiter %}<p>Zuletzt bearbeitet von {{ meldung.bearbeiter }}.</p>{% endif %}
+</section>
+<section class="box">
+    <h3>E-Mail-Benachrichtigungen</h3>
+    {% if mails.gesamt %}
+        <p>{{ mails.gesendet }} von {{ mails.gesamt }} E-Mails an den Versanddienst übergeben.</p>
+        {% if mails.gesendet < mails.gesamt %}
+            {% if versand_konfiguriert %}
+                <form method="post">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button name="aktion" value="mail_wiederholen">Offene E-Mails erneut senden</button>
+                </form>
+            {% else %}
+                <p>Der E-Mail-Versand ist noch nicht eingerichtet.</p>
+            {% endif %}
+        {% endif %}
+    {% else %}
+        <p>Für diese Meldung waren beim Erfassen keine E-Mail-Empfänger hinterlegt.</p>
+    {% endif %}
+</section>
+{% endblock %}

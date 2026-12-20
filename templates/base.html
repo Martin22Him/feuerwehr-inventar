@@ -325,7 +325,9 @@
                 <h2 id="nav-pruefungen">Prüfungen</h2>
                 <a href="{{ url_for('prueftermine') }}" class="nav-button">Prüftermine</a>
                 <a href="{{ url_for('pruefauftrag') }}" class="nav-button">Geräte in Prüfung</a>
+                <a href="{{ url_for('mangel_geraet_auswaehlen') }}" class="nav-button">Mangel melden</a>
                 {% if geraete_bearbeiten %}
+                    <a href="{{ url_for('maengel_liste') }}" class="nav-button">Mängelmeldungen</a>
                     <a href="{{ url_for('pruefstellen_verwalten') }}" class="nav-button">Prüfstellen</a>
                     <a href="{{ url_for('pruefschemata_liste') }}" class="nav-button">Prüfschemata</a>
                 {% endif %}

@@ -3,6 +3,7 @@ import os
 import re
 import sqlite3
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from functools import wraps
 from io import BytesIO
@@ -13,6 +14,7 @@ from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 
 import pandas as pd
+from email_validator import EmailNotValidError, validate_email
 from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
 from flask_login import (
     LoginManager,
@@ -392,6 +394,48 @@ def initialisiere_datenbank():
                 END IF;
             END $$;
         """)
+
+    id_typ = "BIGSERIAL" if USING_POSTGRES else "INTEGER"
+    db_execute(cursor, f"""
+        CREATE TABLE IF NOT EXISTS maengelmeldungen (
+            id {id_typ} PRIMARY KEY,
+            meldungsschluessel TEXT NOT NULL UNIQUE,
+            wehr_id BIGINT NOT NULL,
+            geraet_id BIGINT NOT NULL,
+            geraet_name TEXT NOT NULL,
+            interne_nummer TEXT,
+            melder TEXT NOT NULL,
+            beschreibung TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Offen'
+                CHECK (status IN ('Offen', 'In Bearbeitung', 'Erledigt')),
+            notiz TEXT NOT NULL DEFAULT '',
+            bearbeiter TEXT,
+            version INTEGER NOT NULL DEFAULT 0,
+            erstellt_am TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db_execute(cursor, """
+        CREATE INDEX IF NOT EXISTS maengelmeldungen_wehr_status_idx
+        ON maengelmeldungen (wehr_id, status)
+    """)
+    db_execute(cursor, """
+        CREATE TABLE IF NOT EXISTS maengel_empfaenger (
+            wehr_id BIGINT NOT NULL,
+            email TEXT NOT NULL,
+            PRIMARY KEY (wehr_id, email)
+        )
+    """)
+    db_execute(cursor, f"""
+        CREATE TABLE IF NOT EXISTS maengel_mailversand (
+            id {id_typ} PRIMARY KEY,
+            meldung_id BIGINT NOT NULL REFERENCES maengelmeldungen(id),
+            email TEXT NOT NULL,
+            versuche INTEGER NOT NULL DEFAULT 0,
+            gesperrt_bis BIGINT NOT NULL DEFAULT 0,
+            gesendet_am BIGINT,
+            UNIQUE (meldung_id, email)
+        )
+    """)
 
     admin_username = os.environ.get("ADMIN_USERNAME")
     admin_password = os.environ.get("ADMIN_PASSWORD")
@@ -1268,11 +1312,17 @@ def startseite():
     ):
         return render_template("start.html")
 
+    aktive_wehr = get_aktive_wehr_id()
+    offene_maengel = None
+    if current_user.role in GERAETE_ROLLEN:
+        sql = "SELECT COUNT(*) AS anzahl FROM maengelmeldungen WHERE status <> 'Erledigt'"
+        offene_maengel = int(lese_dataframe(
+            sql + (" AND wehr_id = ?" if aktive_wehr else ""),
+            (aktive_wehr,) if aktive_wehr else (),
+        ).iloc[0]["anzahl"])
+
     df = lade_geraete_aus_db()
 
-    aktive_wehr = get_aktive_wehr_id()
-
-    
     if aktive_wehr and "wehr_id" in df.columns:
         df["wehr_id"] = pd.to_numeric(df["wehr_id"], errors="coerce")
         df = df[df["wehr_id"] == int(aktive_wehr)]
@@ -1280,6 +1330,7 @@ def startseite():
     if df.empty:
         return render_template(
             "start.html",
+            offene_maengel=offene_maengel,
             anzahl_rot=0,
             anzahl_gelb=0,
             anzahl_gruen=0,
@@ -1314,6 +1365,7 @@ def startseite():
 
     return render_template(
         "start.html",
+        offene_maengel=offene_maengel,
         anzahl_rot=len(rot_df),
         anzahl_gelb=len(gelb_df),
         anzahl_gruen=len(gruen_df),
@@ -5272,6 +5324,288 @@ def geraet_status_wechseln(id):
         flash("Gerät wurde außer Dienst genommen.", "success")
 
     return redirect(url_for("geraet_bearbeiten", id=id))
+
+MAENGEL_STATUS = ("Offen", "In Bearbeitung", "Erledigt")
+maengel_versand_pool = ThreadPoolExecutor(max_workers=2)
+
+
+def maengel_versand_konfiguriert():
+    return all(os.environ.get(name, "").strip() for name in (
+        "RESEND_API_KEY", "MAENGEL_MAIL_ABSENDER", "MAENGEL_APP_URL",
+    ))
+
+
+def maengel_mails_senden(meldung_id):
+    if not maengel_versand_konfiguriert():
+        return
+
+    verbindung = hole_db_verbindung()
+    cursor = verbindung.cursor()
+    try:
+        db_execute(cursor, """
+            SELECT v.id, v.email, m.geraet_name, m.interne_nummer
+            FROM maengel_mailversand v
+            JOIN maengelmeldungen m ON m.id = v.meldung_id
+            WHERE v.meldung_id = ? AND v.gesendet_am IS NULL
+            ORDER BY v.id
+        """, (meldung_id,))
+        jobs = cursor.fetchall()
+        verbindung.commit()
+        for job in jobs:
+            jetzt = int(time())
+            sperre = jetzt + 120
+            db_execute(cursor, """
+                UPDATE maengel_mailversand
+                SET gesperrt_bis = ?, versuche = versuche + 1
+                WHERE id = ? AND gesendet_am IS NULL AND gesperrt_bis <= ?
+            """, (sperre, job["id"], jetzt))
+            beansprucht = cursor.rowcount == 1
+            verbindung.commit()
+            if not beansprucht:
+                continue
+
+            link = f"{os.environ['MAENGEL_APP_URL'].strip().rstrip('/')}/maengel/{meldung_id}"
+            try:
+                antwort = requests.post(
+                    "https://api.resend.com/emails",
+                    headers={
+                        "Authorization": f"Bearer {os.environ['RESEND_API_KEY'].strip()}",
+                        "Idempotency-Key": f"feuerwehr-maengel-mail-{job['id']}",
+                    },
+                    json={
+                        "from": os.environ["MAENGEL_MAIL_ABSENDER"].strip(),
+                        "to": [job["email"]],
+                        "subject": "Neue Mängelmeldung in der Feuerwehr-Inventarsoftware",
+                        "text": (
+                            f"Ein Mangel wurde für {job['geraet_name']} gemeldet.\n"
+                            f"Interne Nummer: {job['interne_nummer'] or '–'}\n\n"
+                            f"Meldung öffnen: {link}"
+                        ),
+                    },
+                    timeout=(3, 10),
+                )
+                gesendet = 200 <= antwort.status_code < 300
+            except requests.RequestException:
+                gesendet = False
+
+            db_execute(cursor, """
+                UPDATE maengel_mailversand
+                SET gesendet_am = ?, gesperrt_bis = 0
+                WHERE id = ? AND gesperrt_bis = ?
+            """, (int(time()) if gesendet else None, job["id"], sperre))
+            verbindung.commit()
+    except (sqlite3.DatabaseError, PsycopgError):
+        verbindung.rollback()
+        app.logger.exception("E-Mail-Versand für Mängelmeldung %s konnte nicht bearbeitet werden", meldung_id)
+    finally:
+        verbindung.close()
+
+
+@app.route("/maengel/melden")
+@pruefansicht_required
+def mangel_geraet_auswaehlen():
+    geraet_id = request.args.get("geraet_id", type=int)
+    if geraet_id:
+        return redirect(url_for("mangel_melden", id=geraet_id))
+
+    aktive_wehr = get_aktive_wehr_id()
+    filter_wehr = " AND g.wehr_id = ?" if aktive_wehr else ""
+    geraete_liste = lese_dataframe("""
+        SELECT g.id, g.name, g.interne_nummer, w.name AS wehr_name
+        FROM geraete g JOIN wehren w ON w.id = g.wehr_id
+        WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
+    """ + filter_wehr + " ORDER BY g.name, g.interne_nummer, g.id",
+        (aktive_wehr,) if aktive_wehr else ())
+    return render_template("mangel_melden.html", geraete=geraete_liste.to_dict(orient="records"))
+
+
+@app.route("/geraet/<int:id>/mangel", methods=["GET", "POST"])
+@pruefansicht_required
+def mangel_melden(id):
+    aktive_wehr = get_aktive_wehr_id()
+    verbindung = hole_db_verbindung()
+    cursor = verbindung.cursor()
+    beschreibung = request.form.get("beschreibung", "").strip()
+    fehler = None
+    meldungsschluessel = request.form.get("meldungsschluessel") or token_urlsafe(24)
+    try:
+        wehr_filter = " AND wehr_id = ?" if aktive_wehr else ""
+        params = (id, aktive_wehr) if aktive_wehr else (id,)
+        db_execute(cursor, """
+            SELECT id, name, interne_nummer, wehr_id FROM geraete
+            WHERE id = ? AND LOWER(CAST(aktiv AS TEXT)) IN ('true', 't', '1')
+        """ + wehr_filter, params)
+        geraet = cursor.fetchone()
+        if not geraet:
+            abort(404)
+        if request.method == "POST":
+            if not re.fullmatch(r"[A-Za-z0-9_-]{32}", meldungsschluessel):
+                abort(400)
+            if not 1 <= len(beschreibung) <= 2000:
+                fehler = "Bitte beschreibe den Mangel in höchstens 2.000 Zeichen."
+            else:
+                db_execute(cursor, """
+                    INSERT INTO maengelmeldungen
+                        (meldungsschluessel, wehr_id, geraet_id, geraet_name, interne_nummer, melder, beschreibung)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (meldungsschluessel) DO NOTHING RETURNING id
+                """, (meldungsschluessel, geraet["wehr_id"], id, geraet["name"] or "Gerät",
+                      geraet["interne_nummer"], current_user.username, beschreibung))
+                neu = cursor.fetchone()
+                if not neu:
+                    flash("Diese Mängelmeldung wurde bereits gespeichert.", "success")
+                    return redirect(url_for("mangel_melden", id=id))
+                meldung_id = neu["id"]
+                db_execute(cursor, """
+                    INSERT INTO maengel_mailversand (meldung_id, email)
+                    SELECT ?, email FROM maengel_empfaenger WHERE wehr_id = ?
+                """, (meldung_id, geraet["wehr_id"]))
+                hat_empfaenger = cursor.rowcount > 0
+                verbindung.commit()
+
+                if hat_empfaenger and maengel_versand_konfiguriert():
+                    maengel_versand_pool.submit(maengel_mails_senden, meldung_id)
+                flash("Deine Mängelmeldung wurde gespeichert.", "success")
+                return redirect(url_for("mangel_melden", id=id))
+    finally:
+        verbindung.close()
+    return render_template(
+        "mangel_melden.html", geraet=geraet, beschreibung=beschreibung,
+        meldungsschluessel=meldungsschluessel, fehler=fehler
+    ), 400 if fehler else 200
+
+
+@app.route("/maengel")
+@geraetewart_required
+def maengel_liste():
+    aktive_wehr = get_aktive_wehr_id()
+    erledigt = request.args.get("status") == "erledigt"
+    sql = """
+        SELECT m.id, m.geraet_name, m.interne_nummer, m.status, m.erstellt_am, w.name AS wehr_name
+        FROM maengelmeldungen m JOIN wehren w ON w.id = m.wehr_id
+    """
+    sql += " WHERE m.status = 'Erledigt'" if erledigt else " WHERE m.status <> 'Erledigt'"
+    if aktive_wehr:
+        sql += " AND m.wehr_id = ?"
+    daten = lese_dataframe(sql + " ORDER BY m.id DESC", (aktive_wehr,) if aktive_wehr else ())
+    return render_template(
+        "maengel_liste.html", meldungen=daten.to_dict(orient="records"), erledigt=erledigt
+    )
+
+
+@app.route("/maengel/<int:id>", methods=["GET", "POST"])
+@geraetewart_required
+def mangel_detail(id):
+    aktive_wehr = get_aktive_wehr_id()
+    wehr_filter = " AND m.wehr_id = ?" if aktive_wehr else ""
+    params = (id, aktive_wehr) if aktive_wehr else (id,)
+    verbindung = hole_db_verbindung()
+    cursor = verbindung.cursor()
+    fehler = None
+    try:
+        db_execute(cursor, """
+            SELECT m.*, w.name AS wehr_name, g.id AS vorhandenes_geraet
+            FROM maengelmeldungen m JOIN wehren w ON w.id = m.wehr_id
+            LEFT JOIN geraete g ON g.id = m.geraet_id AND g.wehr_id = m.wehr_id
+            WHERE m.id = ?
+        """ + wehr_filter, params)
+        meldung = cursor.fetchone()
+        if not meldung:
+            abort(404)
+        if request.method == "POST":
+            aktion = request.form.get("aktion")
+            if aktion == "mail_wiederholen":
+                if maengel_versand_konfiguriert():
+                    maengel_versand_pool.submit(maengel_mails_senden, id)
+                    flash("Der Versand offener E-Mails wurde angestoßen.", "success")
+                else:
+                    flash("Der E-Mail-Versand ist noch nicht eingerichtet.", "danger")
+                return redirect(url_for("mangel_detail", id=id))
+            if aktion != "speichern":
+                abort(400)
+            status = request.form.get("status")
+            notiz = request.form.get("notiz", "").strip()
+            if status not in MAENGEL_STATUS or len(notiz) > 2000:
+                fehler = "Bitte wähle einen gültigen Status und gib höchstens 2.000 Zeichen ein."
+            elif request.form.get("version", type=int) != meldung["version"]:
+                fehler = "Die Meldung wurde inzwischen geändert. Prüfe den aktuellen Stand."
+            else:
+                db_execute(cursor, """
+                    UPDATE maengelmeldungen
+                    SET status = ?, notiz = ?, bearbeiter = ?, version = version + 1
+                    WHERE id = ? AND wehr_id = ? AND version = ?
+                """, (status, notiz, current_user.username, id, meldung["wehr_id"], meldung["version"]))
+                if cursor.rowcount == 1:
+                    verbindung.commit()
+                    flash("Mängelmeldung gespeichert.", "success")
+                    return redirect(url_for("mangel_detail", id=id))
+                return redirect(url_for("mangel_detail", id=id))
+        db_execute(cursor, """
+            SELECT COUNT(*) AS gesamt, COUNT(gesendet_am) AS gesendet
+            FROM maengel_mailversand WHERE meldung_id = ?
+        """, (id,))
+        mails = cursor.fetchone()
+    finally:
+        verbindung.close()
+    return render_template(
+        "mangel_detail.html", meldung=meldung, statuswerte=MAENGEL_STATUS, mails=mails,
+        versand_konfiguriert=maengel_versand_konfiguriert(), fehler=fehler,
+    ), 409 if fehler else 200
+
+
+@app.route("/maengel/empfaenger", methods=["GET", "POST"])
+@admin_required
+def maengel_empfaenger():
+    aktive_wehr = get_aktive_wehr_id()
+    empfaenger = []
+    fehler = None
+    if aktive_wehr:
+        verbindung = hole_db_verbindung()
+        cursor = verbindung.cursor()
+        try:
+            if request.method == "POST":
+                if request.form.get("wehr_id", type=int) != int(aktive_wehr):
+                    abort(409)
+                empfaenger = [zeile.strip() for zeile in request.form.get("adressen", "").splitlines() if zeile.strip()]
+                try:
+                    empfaenger = list(dict.fromkeys(
+                        validate_email(adresse, check_deliverability=False, allow_smtputf8=False).normalized
+                        for adresse in empfaenger
+                    ))
+                except EmailNotValidError:
+                    fehler = "Bitte gib pro Zeile eine gültige E-Mail-Adresse ein."
+                if len(empfaenger) > 4:
+                    fehler = "Pro Wehr sind bis zu vier Empfänger möglich."
+                if not fehler:
+                    if not USING_POSTGRES:
+                        cursor.execute("BEGIN IMMEDIATE")
+                    sperre = " FOR UPDATE" if USING_POSTGRES else ""
+                    db_execute(cursor, "SELECT id FROM wehren WHERE id = ?" + sperre, (aktive_wehr,))
+                    if not cursor.fetchone():
+                        abort(404)
+                    db_execute(cursor, "DELETE FROM maengel_empfaenger WHERE wehr_id = ?", (aktive_wehr,))
+                    for adresse in empfaenger:
+                        db_execute(cursor, """
+                            INSERT INTO maengel_empfaenger (wehr_id, email) VALUES (?, ?)
+                        """, (aktive_wehr, adresse))
+                    verbindung.commit()
+                    flash("E-Mail-Empfänger wurden gespeichert.", "success")
+                    return redirect(url_for("maengel_empfaenger"))
+            else:
+                db_execute(cursor, """
+                    SELECT email FROM maengel_empfaenger WHERE wehr_id = ? ORDER BY email
+                """, (aktive_wehr,))
+                empfaenger = [eintrag["email"] for eintrag in cursor.fetchall()]
+        finally:
+            verbindung.close()
+    elif request.method == "POST":
+        abort(400)
+
+    return render_template(
+        "maengel_empfaenger.html", aktive_wehr=aktive_wehr, adressen="\n".join(empfaenger),
+        versand_konfiguriert=maengel_versand_konfiguriert(), fehler=fehler,
+    ), 400 if fehler else 200
+
 
 @app.route("/geraet/<int:id>")
 @pruefansicht_required
