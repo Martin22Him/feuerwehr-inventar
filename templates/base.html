@@ -340,6 +340,10 @@
                 <a href="{{ url_for('kleidung') }}" class="nav-button">Kleidung</a>
                 <a href="{{ url_for('mitglieder') }}" class="nav-button">Mitglieder</a>
                 <a href="{{ url_for('dienstgradabzeichen') }}" class="nav-button">Dienstgradabzeichen</a>
+                {% if not pruefungen_ansehen %}
+                    <a href="{{ url_for('mangel_geraet_auswaehlen') }}" class="nav-button">Mangel melden</a>
+                    <a href="{{ url_for('maengel_liste') }}" class="nav-button">Mängelmeldungen</a>
+                {% endif %}
             </section>
         {% endif %}
 

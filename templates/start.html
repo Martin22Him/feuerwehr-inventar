@@ -97,7 +97,7 @@
 </div>
 {% endif %}
 
-{% if pruefungen_ansehen %}
+{% if pruefungen_ansehen or kleiderkammer_zugriff %}
 <section class="box" aria-labelledby="start-maengel">
     <h3 id="start-maengel">Mängelmeldungen</h3>
     {% if offene_maengel is defined and offene_maengel is not none %}
@@ -105,7 +105,7 @@
     {% endif %}
     <div class="start-karte-links">
         <a href="{{ url_for('mangel_geraet_auswaehlen') }}" class="start-hauptlink">Mangel melden</a>
-        {% if geraete_bearbeiten %}
+        {% if geraete_bearbeiten or kleiderkammer_zugriff %}
             <a href="{{ url_for('maengel_liste') }}">Mängel bearbeiten</a>
         {% endif %}
     </div>

@@ -25,6 +25,19 @@
                 <option value="{{ status }}" {% if status == meldung.status %}selected{% endif %}>{{ status }}</option>
             {% endfor %}
         </select>
+        {% if meldung.objektart == 'Kleidung' %}
+            <p><label for="kleidung-id">Kleidungsstück aus dem Bestand zuordnen</label><br>
+            <select id="kleidung-id" name="kleidung_id" style="max-width:100%;">
+                <option value="0">Noch nicht zugeordnet</option>
+                {% for stueck in kleidungsbestand %}
+                    <option value="{{ stueck.id }}" {% if stueck.id == meldung.geraet_id %}selected{% endif %}>
+                        {{ stueck.bezeichnung }}{% if stueck.groesse %} · {{ stueck.groesse }}{% endif %}
+                        {% if stueck.interne_nummer %} · Nr. {{ stueck.interne_nummer }}{% endif %}
+                        {% if stueck.barcode %} · Barcode {{ stueck.barcode }}{% endif %} · Eintrag {{ stueck.id }}
+                    </option>
+                {% endfor %}
+            </select></p>
+        {% endif %}
         <p><label for="notiz">Bearbeitungsnotiz</label></p>
         <textarea id="notiz" name="notiz" rows="4" cols="55" style="max-width:100%;" maxlength="2000">{{ meldung.notiz }}</textarea>
         <p><button name="aktion" value="speichern">Änderungen speichern</button></p>
