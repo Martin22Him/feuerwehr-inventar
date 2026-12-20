@@ -48,13 +48,57 @@
             <p><button type="submit">Mangel melden</button></p>
         </form>
         {% endif %}
-        <a href="{{ url_for('mangel_geraet_auswaehlen') }}">Zur Kategorieauswahl</a>
-    {% elif kategorie in ('geraet', 'fahrzeug') %}
+        {% if objekt and objektart == 'Gerät' %}
+            <a href="{{ url_for('mangel_geraet_auswaehlen', kategorie='geraet', suche=suche or None) }}">Zurück zur Gerätesuche</a>
+        {% else %}
+            <a href="{{ url_for('mangel_geraet_auswaehlen') }}">Zur Kategorieauswahl</a>
+        {% endif %}
+    {% elif kategorie == 'geraet' %}
+        <form method="get" role="search">
+            <input type="hidden" name="kategorie" value="geraet">
+            <label for="geraete-suche">Gerät suchen</label>
+            <input id="geraete-suche" name="suche" type="search" value="{{ suche }}"
+                   placeholder="Name, interne Nummer oder Barcode" style="max-width:100%;" required>
+            <button type="submit">Suchen</button>
+        </form>
+
+        {% if suche and daten %}
+            <p>{{ daten|length }} {{ 'Gerät gefunden' if daten|length == 1 else 'Geräte gefunden' }}</p>
+            <div class="table-wrapper">
+                <table class="inventar-tabelle">
+                    <thead>
+                        <tr>
+                            <th scope="col">Gerät</th>
+                            <th scope="col">Interne Nummer</th>
+                            <th scope="col">Barcode</th>
+                            <th scope="col">Standort</th>
+                            {% if not aktive_wehr_id %}<th scope="col">Wehr</th>{% endif %}
+                            <th scope="col">Aktion</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    {% for geraet in daten %}
+                        <tr>
+                            <td>{{ geraet.name or '–' }}</td>
+                            <td>{{ geraet.interne_nummer if geraet.interne_nummer is not none else '–' }}</td>
+                            <td>{{ geraet.barcode if geraet.barcode is not none else '–' }}</td>
+                            <td>{{ geraet.fahrzeug or '–' }}</td>
+                            {% if not aktive_wehr_id %}<td>{{ geraet.wehr_name or '–' }}</td>{% endif %}
+                            <td><a href="{{ url_for('mangel_melden', id=geraet.id, suche=suche) }}">Für dieses Gerät melden</a></td>
+                        </tr>
+                    {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        {% elif suche %}
+            <p>Keine aktiven Geräte für „{{ suche }}“ gefunden.</p>
+        {% endif %}
+        <p><a href="{{ url_for('mangel_geraet_auswaehlen') }}">Zur Kategorieauswahl</a></p>
+    {% elif kategorie == 'fahrzeug' %}
         {% if daten %}
         <form method="get">
-            {% set feld = 'fahrzeug_id' if kategorie == 'fahrzeug' else 'geraet_id' %}
-            <label for="mangel-objekt">{{ 'Fahrzeug' if kategorie == 'fahrzeug' else 'Gerät' }} auswählen</label>
-            <select id="mangel-objekt" name="{{ feld }}" required style="max-width:100%;">
+            <label for="mangel-objekt">Fahrzeug auswählen</label>
+            <select id="mangel-objekt" name="fahrzeug_id" required style="max-width:100%;">
                 <option value="">Bitte auswählen</option>
                 {% for item in daten %}
                     <option value="{{ item.id }}">{{ item.name }}{% if item.kennung %} · {{ item.kennung }}{% endif %} · {{ item.wehr_name }}</option>

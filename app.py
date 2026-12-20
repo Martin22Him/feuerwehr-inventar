@@ -5555,6 +5555,7 @@ def mangel_geraet_auswaehlen():
 
     geraet_id = request.args.get("geraet_id", type=int)
     fahrzeug_id = request.args.get("fahrzeug_id", type=int)
+    suche = request.args.get("suche", "").strip()
     daten = []
     if kategorie in ("geraet", "fahrzeug") or geraet_id or fahrzeug_id:
         if current_user.role not in PRUEFANSICHT_ROLLEN:
@@ -5562,22 +5563,38 @@ def mangel_geraet_auswaehlen():
         if fahrzeug_id:
             return redirect(url_for("fahrzeug_mangel_melden", id=fahrzeug_id))
         if geraet_id:
-            return redirect(url_for("mangel_melden", id=geraet_id))
+            return redirect(url_for("mangel_melden", id=geraet_id, suche=suche or None))
 
         aktive_wehr = get_aktive_wehr_id()
-        quelle = (
-            "SELECT g.id, g.name, g.kennzeichen AS kennung, w.name AS wehr_name FROM fahrzeuge g"
-            if kategorie == "fahrzeug" else
-            "SELECT g.id, g.name, g.interne_nummer AS kennung, w.name AS wehr_name FROM geraete g"
-        )
         filter_wehr = " AND g.wehr_id = ?" if aktive_wehr else ""
-        daten = lese_dataframe(quelle + """
-            JOIN wehren w ON w.id = g.wehr_id
-            WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
-        """ + filter_wehr + " ORDER BY g.name, g.id",
-            (aktive_wehr,) if aktive_wehr else ()).to_dict(orient="records")
+        params = (aktive_wehr,) if aktive_wehr else ()
+        if kategorie == "fahrzeug":
+            daten = lese_dataframe("""
+                SELECT g.id, g.name, g.kennzeichen AS kennung, w.name AS wehr_name
+                FROM fahrzeuge g JOIN wehren w ON w.id = g.wehr_id
+                WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
+            """ + filter_wehr + " ORDER BY g.name, g.id", params).to_dict(orient="records")
+        elif suche:
+            verbindung = hole_db_verbindung()
+            cursor = verbindung.cursor()
+            try:
+                db_execute(cursor, """
+                    SELECT g.id, g.name, g.interne_nummer, g.barcode, g.fahrzeug, w.name AS wehr_name
+                    FROM geraete g LEFT JOIN wehren w ON w.id = g.wehr_id
+                    WHERE LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')
+                """ + filter_wehr + " ORDER BY g.name, g.interne_nummer, g.id", params)
+                suchwoerter = suche.casefold().split()
+                for geraet in cursor:
+                    suchtext = " ".join(
+                        str(geraet[feld] if geraet[feld] is not None else "").casefold()
+                        for feld in ("name", "interne_nummer", "barcode")
+                    )
+                    if all(wort in suchtext for wort in suchwoerter):
+                        daten.append(geraet)
+            finally:
+                verbindung.close()
 
-    return render_template("mangel_melden.html", kategorie=kategorie, daten=daten)
+    return render_template("mangel_melden.html", kategorie=kategorie, daten=daten, suche=suche)
 
 
 @app.route("/maengel/melden/kleidung", methods=["GET", "POST"])
@@ -5640,6 +5657,7 @@ def mangel_melden(id, fahrzeug=False):
     aktive_wehr = get_aktive_wehr_id()
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
+    suche = request.args.get("suche", "").strip()
     beschreibung = request.form.get("beschreibung", "").strip()
     fehler = None
     meldungsschluessel = request.form.get("meldungsschluessel") or token_urlsafe(24)
@@ -5664,12 +5682,12 @@ def mangel_melden(id, fahrzeug=False):
             else:
                 speichere_mangel(verbindung, cursor, meldungsschluessel, objekt["wehr_id"],
                                  id, objekt["name"], objekt["kennung"], beschreibung, objektart)
-                return redirect(url_for(endpoint, id=id))
+                return redirect(url_for(endpoint, id=id, suche=suche or None))
     finally:
         verbindung.close()
     return render_template(
         "mangel_melden.html", objekt=objekt, objektart=objektart, beschreibung=beschreibung,
-        meldungsschluessel=meldungsschluessel, fehler=fehler
+        meldungsschluessel=meldungsschluessel, fehler=fehler, suche=suche
     ), 400 if fehler else 200
 
 
