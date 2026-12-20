@@ -219,10 +219,13 @@
                     {{ kleidungsstueck["status"] }}
                 </div>
 
+                {% if waesche_erlaubt(kleidungsstueck["bezeichnung"], kleidungsstueck["bereich"]) or kleidungsstueck["waschzaehler"] %}
                 <div class="info-zeile">
                     <strong>Waschvorgänge:</strong>
                     {{ kleidungsstueck["waschzaehler"] }}
                 </div>
+
+                {% endif %}
 
                 <div class="form-group" style="margin-top: 20px;">
                     <label for="bemerkung">Bemerkung</label>
@@ -236,6 +239,7 @@
             </div>
 
 
+            {% if waesche_erlaubt(kleidungsstueck["bezeichnung"], kleidungsstueck["bereich"]) or waesche_historie %}
             <!-- Wäschehistorie -->
             <div class="edit-section">
 
@@ -294,6 +298,7 @@
 
             </div>
 
+            {% endif %}
         </div>
 
 

@@ -367,7 +367,7 @@
                 'mitglied_kleidung_hinzufuegen',
                 id=mitglied['id']
             ) }}">
-                + Kleidungsstück hinzufügen
+                + Zusatzkleidung hinzufügen
             </a>
 
         {% endif %}
@@ -447,13 +447,10 @@
                     </div>
 
 
-                    <div class="kleidung-label">
-                        Waschvorgänge
-                    </div>
-
-                    <div>
-                        {{ item["waschzaehler"] }}
-                    </div>
+                    {% if waesche_erlaubt(item["bezeichnung"], item["bereich"]) or item["waschzaehler"] %}
+                        <div class="kleidung-label">Waschvorgänge</div>
+                        <div>{{ item["waschzaehler"] }}</div>
+                    {% endif %}
 
                 </div>
 
@@ -469,6 +466,23 @@
 
 
                     {% if kleiderkammer_zugriff %}
+                        {% if item["aktiv"] and item["status"] == "Vorgesehen" %}
+                            <form method="post" action="{{ url_for('kleidung_ausgabe_bestaetigen', id=item.id) }}">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <input type="hidden" name="bereich" value="{{ bereich }}">
+                                <button type="submit">Ausgabe bestätigen</button>
+                            </form>
+                        {% elif item["aktiv"] and item["status"] == "Ausgegeben" %}
+                            {% if not item["darf_entfernt_werden"] %}
+                                <a href="{{ url_for('kleidung_zurueckgeben', id=item.id) }}">Zurückgeben</a>
+                            {% endif %}
+                            {% if waesche_erlaubt(item["bezeichnung"], item["bereich"]) %}
+                                <a href="{{ url_for('kleidung_zur_waesche', id=item.id) }}">Zur Wäsche</a>
+                            {% endif %}
+                        {% elif item["aktiv"] and item["status"] == "Zur Wäsche" %}
+                            <a href="{{ url_for('kleidung_aus_waesche_zurueck', id=item.id) }}">Aus Wäsche zurück</a>
+                        {% endif %}
+
 
                         {% if item["darf_entfernt_werden"] %}
 
@@ -500,7 +514,7 @@
                             </form>
 
 
-                        {% elif item["status"] != "Zur Wäsche" %}
+                        {% elif item["status"] == "Ausgegeben" %}
 
                             <a
                                 href="{{ url_for(

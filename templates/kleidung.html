@@ -306,6 +306,8 @@
                         Ausgegeben
                     </option>
 
+                    <option value="Vorgesehen" {% if status == "Vorgesehen" %}selected{% endif %}>Vorgesehen</option>
+
                     <option
                         value="Zur Wäsche"
                         {% if status == "Zur Wäsche" %}
@@ -456,7 +458,7 @@
 
 
                         <td>
-                            {{ item["waschzaehler"] }}
+                            {{ item["waschzaehler"] if waesche_erlaubt(item["bezeichnung"], item["bereich"]) or item["waschzaehler"] else "–" }}
                         </td>
 
 
@@ -505,6 +507,7 @@
                                     and item["mitglied_id"]
                                 %}
 
+                                    {% if waesche_erlaubt(item["bezeichnung"], item["bereich"]) %}
                                     &nbsp;|&nbsp;
 
                                     <a href="{{ url_for(
@@ -513,6 +516,7 @@
                                     ) }}">
                                         Zur Wäsche
                                     </a>
+                                    {% endif %}
 
 
                                     &nbsp;|&nbsp;
