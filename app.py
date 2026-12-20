@@ -375,6 +375,24 @@ def initialisiere_datenbank():
         )
     """)
 
+    if USING_POSTGRES:
+        db_execute(cursor, """
+            DO $$
+            BEGIN
+                PERFORM pg_advisory_xact_lock(4761205);
+                IF EXISTS (
+                    SELECT 1 FROM pg_constraint
+                    WHERE conrelid = to_regclass('kleidung')
+                      AND conname = 'kleidung_status_check'
+                      AND position('Vorgesehen' IN pg_get_constraintdef(oid)) = 0
+                ) THEN
+                    ALTER TABLE kleidung DROP CONSTRAINT kleidung_status_check;
+                    ALTER TABLE kleidung ADD CONSTRAINT kleidung_status_check
+                        CHECK (status IN ('Verfügbar', 'Ausgegeben', 'Zur Wäsche', 'Vorgesehen'));
+                END IF;
+            END $$;
+        """)
+
     admin_username = os.environ.get("ADMIN_USERNAME")
     admin_password = os.environ.get("ADMIN_PASSWORD")
 
@@ -1975,7 +1993,7 @@ def loesche_mitglied_fuer_excel(cursor, wehr_id, mitglied_id):
     # Leere Ausgabeeinträge entfernen, inventarisierte Kleidung zurückbuchen.
     db_execute(cursor, """
         DELETE FROM kleidung
-        WHERE wehr_id = ? AND mitglied_id = ? AND aktiv = TRUE AND status = 'Ausgegeben'
+        WHERE wehr_id = ? AND mitglied_id = ? AND aktiv = TRUE AND status IN ('Ausgegeben', 'Vorgesehen')
           AND groesse IS NULL AND hersteller IS NULL AND interne_nummer IS NULL
           AND barcode IS NULL AND bemerkung IS NULL AND waschzaehler = 0
           AND NOT EXISTS (SELECT 1 FROM waesche_historie h WHERE h.kleidung_id = kleidung.id)
@@ -1983,12 +2001,30 @@ def loesche_mitglied_fuer_excel(cursor, wehr_id, mitglied_id):
     db_execute(cursor, """
         UPDATE kleidung
         SET mitglied_id = NULL,
-            status = CASE WHEN status = 'Ausgegeben' AND aktiv = TRUE THEN 'Verfügbar' ELSE status END
+            status = CASE WHEN status IN ('Ausgegeben', 'Vorgesehen') AND aktiv = TRUE THEN 'Verfügbar' ELSE status END
         WHERE wehr_id = ? AND mitglied_id = ?
     """, (wehr_id, mitglied_id))
     db_execute(cursor, "DELETE FROM dienstgradabzeichen_zuordnung WHERE mitglied_id = ?", (mitglied_id,))
     db_execute(cursor, "DELETE FROM mitglieder_excel_ids WHERE wehr_id = ? AND mitglied_id = ?", (wehr_id, mitglied_id))
     db_execute(cursor, "DELETE FROM mitglieder WHERE wehr_id = ? AND id = ?", (wehr_id, mitglied_id))
+
+
+def ergaenze_standardkleidung(cursor, wehr_id, mitglied_id):
+    db_execute(cursor, """
+        INSERT INTO kleidung (wehr_id, kleidungsart_id, mitglied_id, status, waschzaehler, aktiv)
+        SELECT DISTINCT m.wehr_id, ka.id, m.id, 'Vorgesehen', 0, TRUE
+        FROM mitglieder m
+        JOIN wehr_kleidungsstandard wks ON wks.wehr_id = m.wehr_id
+        JOIN kleidungsarten ka ON ka.id = wks.kleidungsart_id
+        WHERE m.id = ? AND m.wehr_id = ? AND m.aktiv = TRUE AND ka.aktiv = TRUE
+          AND ka.bereich IN ('Einsatzkleidung', 'Ausgehuniform')
+          AND NOT EXISTS (
+              SELECT 1 FROM kleidung k
+              WHERE k.wehr_id = m.wehr_id AND k.mitglied_id = m.id
+                AND k.kleidungsart_id = ka.id AND k.aktiv = TRUE
+          )
+    """, (mitglied_id, wehr_id))
+    return cursor.rowcount
 
 
 def speichere_mitglieder_import(cursor, wehr_id, eintraege, plan):
@@ -1997,6 +2033,7 @@ def speichere_mitglieder_import(cursor, wehr_id, eintraege, plan):
     ersetzt = 0
     ids = 0
     spinde = 0
+    ausstattung = 0
     for e, schritt in zip(eintraege, plan, strict=True):
         mitglied_id = schritt["mitglied_id"]
         aktion = schritt["aktion"]
@@ -2031,6 +2068,9 @@ def speichere_mitglieder_import(cursor, wehr_id, eintraege, plan):
             mitglied_id = cursor.fetchone()["id"]
             neu += aktion == "Mitglied anlegen"
 
+        if mitglied_id:
+            ausstattung += ergaenze_standardkleidung(cursor, wehr_id, mitglied_id)
+
         if externe_id and (
             aktion in ("Mitglied anlegen", "Ersetzen", "Externe ID ergänzen")
             or (aktion == "Aktualisieren" and not schritt["bestand"]["hat_externe_id"])
@@ -2052,7 +2092,8 @@ def speichere_mitglieder_import(cursor, wehr_id, eintraege, plan):
             spinde += cursor.rowcount
 
     return (f"{neu} Mitglieder angelegt, {aktualisiert} aktualisiert, {ersetzt} ersetzt, "
-            f"{ids} externe IDs zugeordnet, {spinde} Spinde erfasst.")
+            f"{ids} externe IDs zugeordnet, {spinde} Spinde erfasst, "
+            f"{ausstattung} Standardeinträge angelegt.")
 
 
 @app.route("/mitglieder/excel", methods=["GET", "POST"])
@@ -2410,7 +2451,8 @@ def mitglied_detail(id):
                  AND k.barcode IS NULL
                  AND k.bemerkung IS NULL
                  AND k.waschzaehler = 0
-                 AND k.status = 'Ausgegeben'
+                 AND k.aktiv = TRUE
+                 AND k.status IN ('Ausgegeben', 'Vorgesehen')
                  AND NOT EXISTS (
                      SELECT 1
                      FROM waesche_historie wh
@@ -2597,7 +2639,7 @@ def mitglied_kleidung_hinzufuegen(id):
                     aktiv
                 )
                 VALUES (
-                    ?, ?, ?, 'Ausgegeben', 0, TRUE
+                    ?, ?, ?, 'Vorgesehen', 0, TRUE
                 )
             """, (
                 mitglied["wehr_id"],
@@ -2783,7 +2825,7 @@ def kleidung_eintrag_entfernen(id):
         # -----------------------------------------------------
         # Status prüfen
         # -----------------------------------------------------
-        if kleidungsstueck["status"] != "Ausgegeben":
+        if kleidungsstueck["status"] not in ("Ausgegeben", "Vorgesehen"):
             flash(
                 "Der Eintrag kann in seinem aktuellen Status "
                 "nicht entfernt werden.",
@@ -2801,12 +2843,15 @@ def kleidung_eintrag_entfernen(id):
         # -----------------------------------------------------
         db_execute(cursor, """
             DELETE FROM kleidung
-            WHERE id = ?
-              AND mitglied_id = ?
-        """, (
-            id,
-            mitglied_id
-        ))
+            WHERE id = ? AND mitglied_id = ? AND aktiv = TRUE AND status = ?
+              AND groesse IS NULL AND hersteller IS NULL AND interne_nummer IS NULL
+              AND barcode IS NULL AND bemerkung IS NULL AND waschzaehler = 0
+              AND NOT EXISTS (SELECT 1 FROM waesche_historie h WHERE h.kleidung_id = kleidung.id)
+        """, (id, mitglied_id, kleidungsstueck["status"]))
+
+        if cursor.rowcount != 1:
+            flash("Der Eintrag wurde inzwischen geändert.", "danger")
+            return redirect(url_for("mitglied_detail", id=mitglied_id, bereich=bereich))
 
         verbindung.commit()
 
@@ -3202,6 +3247,14 @@ def kleidung_ausgeben(id):
             return redirect(url_for("kleidung_ausgeben", id=id))
 
         try:
+            sperre = " FOR UPDATE" if USING_POSTGRES else ""
+            db_execute(cursor, """
+                SELECT id FROM mitglieder WHERE id = ? AND wehr_id = ? AND aktiv = TRUE
+            """ + sperre, (mitglied_id, kleidungsstueck["wehr_id"]))
+            if not cursor.fetchone():
+                flash("Das ausgewählte Mitglied ist nicht mehr verfügbar.", "danger")
+                return redirect(url_for("kleidung"))
+
             db_execute(cursor, """
                 UPDATE kleidung
                 SET mitglied_id = ?,
@@ -3217,6 +3270,22 @@ def kleidung_ausgeben(id):
                 kleidungsstueck["wehr_id"]
             ))
 
+            if cursor.rowcount != 1:
+                flash("Das Kleidungsstück ist nicht mehr verfügbar.", "danger")
+                return redirect(url_for("kleidung"))
+
+            db_execute(cursor, """
+                DELETE FROM kleidung
+                WHERE id = (
+                    SELECT MIN(k.id) FROM kleidung k
+                    WHERE k.wehr_id = ? AND k.mitglied_id = ? AND k.aktiv = TRUE
+                      AND k.kleidungsart_id = (SELECT kleidungsart_id FROM kleidung WHERE id = ?)
+                      AND k.status = 'Vorgesehen' AND k.waschzaehler = 0
+                      AND k.groesse IS NULL AND k.hersteller IS NULL
+                      AND k.interne_nummer IS NULL AND k.barcode IS NULL AND k.bemerkung IS NULL
+                      AND NOT EXISTS (SELECT 1 FROM waesche_historie h WHERE h.kleidung_id = k.id)
+                ) AND status = 'Vorgesehen'
+            """, (kleidungsstueck["wehr_id"], mitglied_id, id))
             verbindung.commit()
 
             flash(
@@ -3386,6 +3455,45 @@ def kleidung_zurueckgeben(id):
         kleidungsstueck=kleidungsstueck
     )
 
+@app.route("/kleidung/<int:id>/ausgabe-bestaetigen", methods=["POST"])
+@kleiderkammer_required
+def kleidung_ausgabe_bestaetigen(id):
+    aktive_wehr = get_aktive_wehr_id()
+    verbindung = hole_db_verbindung()
+    cursor = verbindung.cursor()
+    try:
+        wehr_filter = " AND wehr_id = ?" if aktive_wehr else ""
+        params = (id, aktive_wehr) if aktive_wehr else (id,)
+        db_execute(cursor, """
+            UPDATE kleidung SET status = 'Ausgegeben'
+            WHERE id = ? AND aktiv = TRUE AND status = 'Vorgesehen'
+              AND EXISTS (
+                  SELECT 1 FROM mitglieder m
+                  WHERE m.id = kleidung.mitglied_id AND m.wehr_id = kleidung.wehr_id
+                    AND m.aktiv = TRUE
+              )
+        """ + wehr_filter + " RETURNING mitglied_id", params)
+        ausgabe = cursor.fetchone()
+        if not ausgabe:
+            abort(404)
+        verbindung.commit()
+    finally:
+        verbindung.close()
+
+    flash("Kleidungsstück als ausgegeben erfasst.", "success")
+    return redirect(url_for("mitglied_detail", id=ausgabe["mitglied_id"], bereich=request.form.get("bereich")))
+
+
+WAESCHE_KLEIDUNGSARTEN = {
+    "einsatzjacke th", "einsatzjacke brand", "einsatzhose th", "einsatzhose brand",
+}
+
+
+@app.template_global()
+def waesche_erlaubt(bezeichnung, bereich):
+    return bereich == "Einsatzkleidung" and (bezeichnung or "").strip().casefold() in WAESCHE_KLEIDUNGSARTEN
+
+
 @app.route("/kleidung/<int:id>/waesche", methods=["GET", "POST"])
 @kleiderkammer_required
 def kleidung_zur_waesche(id):
@@ -3450,6 +3558,10 @@ def kleidung_zur_waesche(id):
         verbindung.close()
         abort(404)
 
+    if not waesche_erlaubt(kleidungsstueck["bezeichnung"], kleidungsstueck["bereich"]):
+        verbindung.close()
+        abort(403)
+
     if not kleidungsstueck["aktiv"]:
         verbindung.close()
         flash("Dieses Kleidungsstück ist außer Dienst.", "danger")
@@ -3487,6 +3599,9 @@ def kleidung_zur_waesche(id):
                 id,
                 kleidungsstueck["wehr_id"]
             ))
+
+            if cursor.rowcount != 1:
+                return redirect(url_for("kleidung"))
 
             db_execute(cursor, """
                 INSERT INTO waesche_historie (
@@ -3611,20 +3726,25 @@ def kleidung_aus_waesche_zurueck(id):
         )
         return redirect(url_for("kleidung"))
 
+    zaehlen = waesche_erlaubt(kleidungsstueck["bezeichnung"], kleidungsstueck["bereich"])
     if request.method == "POST":
         try:
             db_execute(cursor, """
                 UPDATE kleidung
                 SET status = CASE WHEN mitglied_id IS NULL THEN 'Verfügbar' ELSE 'Ausgegeben' END,
-                    waschzaehler = waschzaehler + 1
+                    waschzaehler = waschzaehler + ?
                 WHERE id = ?
                   AND wehr_id = ?
                   AND aktiv = TRUE
                   AND status = 'Zur Wäsche'
             """, (
+                int(zaehlen),
                 id,
                 kleidungsstueck["wehr_id"]
             ))
+
+            if cursor.rowcount != 1:
+                return redirect(url_for("kleidung"))
 
             db_execute(cursor, """
                 UPDATE waesche_historie
@@ -3642,8 +3762,7 @@ def kleidung_aus_waesche_zurueck(id):
             verbindung.commit()
 
             flash(
-                "Kleidungsstück ist aus der Wäsche zurück. "
-                "Der Waschzähler wurde erhöht.",
+                "Kleidungsstück ist aus der Wäsche zurück.",
                 "success"
             )
 
@@ -3693,6 +3812,7 @@ def kleidung():
     ]
 
     erlaubte_status = [
+        "Vorgesehen",
         "Verfügbar",
         "Ausgegeben",
         "Zur Wäsche"
