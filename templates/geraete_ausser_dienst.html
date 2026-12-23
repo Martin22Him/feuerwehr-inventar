@@ -5,13 +5,13 @@
 {% block content %}
 
 <div class="box">
-    <h2>Außer Dienst gestellte Geräte</h2>
+    <h2>{{ "Außer Dienst gestellte Atemschutzgeräte" if atemschutz else "Außer Dienst gestellte Geräte" }}</h2>
     {% for category, message in get_flashed_messages(with_categories=true) %}
         <p role="{{ 'alert' if category == 'danger' else 'status' }}">{{ message }}</p>
     {% endfor %}
 
     <p>
-        <a href="{{ url_for('geraete') }}">Zurück zu den Gerätschaften</a>
+        <a href="{{ url_for('atemschutz' if atemschutz else 'geraete') }}">{{ 'Zurück zum Atemschutz' if atemschutz else 'Zurück zu den Gerätschaften' }}</a>
     </p>
 </div>
 
