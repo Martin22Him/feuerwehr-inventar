@@ -15,7 +15,7 @@ from zipfile import BadZipFile, ZipFile
 
 import pandas as pd
 from email_validator import EmailNotValidError, validate_email
-from flask import Flask, abort, flash, redirect, render_template, request, session, url_for
+from flask import Flask, abort, flash, redirect, render_template, request, send_file, session, url_for
 from flask_login import (
     LoginManager,
     UserMixin,
@@ -25,7 +25,9 @@ from flask_login import (
     logout_user,
 )
 from flask_wtf import FlaskForm, CSRFProtect
-from openpyxl import load_workbook
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import get_column_letter
 from openpyxl.utils.exceptions import InvalidFileException
 from psycopg import Error as PsycopgError
 from werkzeug.security import check_password_hash
@@ -1484,6 +1486,71 @@ ATEMSCHUTZ_TYPEN = {
 }
 
 
+def exportiere_geraete_excel(daten):
+    spalten = (
+        ("Geräte-ID", "id", 12),
+        ("Wehr", "wehr_name", 23),
+        ("Interne Nummer", "interne_nummer", 18),
+        ("Barcode", "barcode", 19),
+        ("Gerät", "name", 34),
+        ("Hersteller", "hersteller", 20),
+        ("Kategorie", "kategorie", 24),
+        ("Standort", "fahrzeug", 26),
+        ("Fachnummer", "fachnummer", 17),
+        ("Anzahl", "anzahl", 10),
+        ("Letzte Prüfung", "pruefdatum", 18),
+        ("Ablaufdatum", "ablaufdatum", 17),
+        ("Prüfstatus", "pruefstatus", 18),
+        ("Bisherige Prüfstelle", "pruefstelle", 24),
+        ("Prüfart (intern / extern)", None, 25),
+        ("Vorgesehene Prüfstelle", None, 27),
+        ("Prüffrist / Anlass", None, 22),
+        ("Prüfpunkte / Hinweise", None, 36),
+    )
+    wehr_namen = {int(wehr["id"]): wehr["name"] for wehr in lade_alle_wehren()}
+
+    mappe = Workbook()
+    blatt = mappe.active
+    blatt.title = "Geräte und Prüfplanung"
+    blatt.append([titel for titel, _, _ in spalten])
+    for nummer, (_, feld, breite) in enumerate(spalten, start=1):
+        blatt.column_dimensions[get_column_letter(nummer)].width = breite
+        kopf = blatt.cell(row=1, column=nummer)
+        kopf.fill = PatternFill("solid", fgColor="456DAA" if feld is not None else "27675F")
+        kopf.font = Font(bold=True, color="FFFFFF")
+
+    for zeile, geraet in enumerate(daten, start=2):
+        for nummer, (_, feld, _) in enumerate(spalten, start=1):
+            if feld is None:
+                continue
+            if feld == "wehr_name":
+                wehr_id = geraet.get("wehr_id")
+                wert = wehr_namen.get(int(wehr_id)) if pd.notna(wehr_id) else None
+            else:
+                wert = geraet.get(feld)
+            if pd.isna(wert):
+                continue
+            zelle = blatt.cell(row=zeile, column=nummer)
+            if feld in ("id", "anzahl") and isinstance(wert, (int, float)):
+                zelle.value = wert
+            else:
+                # Kennungen und freie Texte als Text speichern, auch wenn sie mit '=' beginnen.
+                zelle.value = str(wert)
+                zelle.data_type = "s"
+
+    blatt.freeze_panes = "A2"
+    blatt.auto_filter.ref = blatt.dimensions
+    datei = BytesIO()
+    mappe.save(datei)
+    datei.seek(0)
+    return send_file(
+        datei,
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        as_attachment=True,
+        download_name="Geraete-Pruefplanung.xlsx",
+    )
+
+
 @app.route("/geraete")
 @app.route("/geraete/lager", defaults={"lager": True}, endpoint="geraetelager")
 @app.route("/atemschutz", defaults={"atemschutz": True}, endpoint="atemschutz")
@@ -1535,6 +1602,8 @@ def geraete(lager=False, atemschutz=False):
         ]
 
     daten = df.to_dict(orient="records")
+    if request.args.get("export") == "xlsx":
+        return exportiere_geraete_excel(daten)
 
     return render_template(
         "geraete.html",
