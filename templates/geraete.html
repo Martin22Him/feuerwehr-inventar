@@ -1,17 +1,48 @@
 {% extends "base.html" %}
 
-{% block title %}{{ "Gerätelager" if lager else "Gerätschaften" }}{% endblock %}
+{% block title %}{{ "Atemschutzgeräte" if atemschutz else ("Gerätelager" if lager else "Gerätschaften") }}{% endblock %}
 
 {% block content %}
 
-<div class="box">
-    <h2>{{ "Gerätelager" if lager else "Gerätschaften" }}</h2>
+{% if atemschutz %}
+<style>
+    .atemschutz-filter, .atemschutz-typen {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+    }
 
-    <form method="get">
-        <input type="text" name="suche" placeholder="Suche..." value="{{ suche }}">
+    .atemschutz-typen {
+        margin-top: 16px;
+    }
+
+    .atemschutz-filter .nav-button,
+    .atemschutz-typen .nav-button {
+        margin: 0;
+    }
+
+    .atemschutz-typen .nav-button {
+        background: #e7eef9;
+        border: 1px solid #7693be;
+    }
+
+    .atemschutz-typen a[aria-current="true"] {
+        background: #31558a;
+        color: #fff;
+    }
+</style>
+{% endif %}
+
+<div class="box">
+    <h2>{{ "Atemschutzgeräte" if atemschutz else ("Gerätelager" if lager else "Gerätschaften") }}</h2>
+
+    <form method="get" {% if atemschutz %}action="{{ url_for('atemschutz') }}" class="atemschutz-filter"{% endif %}>
+        {% if atemschutz and geraetetyp %}<input type="hidden" name="typ" value="{{ geraetetyp }}">{% endif %}
+        <input type="search" aria-label="Suche" name="suche" placeholder="Suche..." value="{{ suche }}">
 
         {% if not lager %}
-        <select name="fahrzeug">
+        <select name="fahrzeug" aria-label="Standort">
             <option value="">Alle Standorte</option>
             {% for f in fahrzeuge %}
                 <option value="{{ f }}" {% if f == fahrzeug %}selected{% endif %}>{{ f }}</option>
@@ -19,6 +50,7 @@
         </select>
         {% endif %}
 
+        {% if not atemschutz %}
         <select name="kategorie">
             <option value="">Alle Kategorien</option>
             {% for k in kategorien %}
@@ -26,15 +58,28 @@
             {% endfor %}
         </select>
 
+        {% endif %}
+
         <button type="submit">Filtern</button>
 
-        <a href="{{ url_for('geraete_ausser_dienst') }}"
+        <a href="{{ url_for('geraete_ausser_dienst', atemschutz='1' if atemschutz else None) }}"
            class="nav-button"
            style="display:inline-block; width:auto;">
            Außer Dienst gestellte Geräte
         </a>
         
     </form>
+
+    {% if atemschutz %}
+        <nav class="atemschutz-typen" aria-label="Atemschutz nach Geräteart filtern">
+            <a class="nav-button" href="{{ url_for('atemschutz', fahrzeug=fahrzeug or None, suche=suche or None) }}"
+               {% if not geraetetyp %}aria-current="true"{% endif %}>Alle</a>
+            {% for typ, eintrag in atemschutz_typen.items() %}
+                <a class="nav-button" href="{{ url_for('atemschutz', typ=typ, fahrzeug=fahrzeug or None, suche=suche or None) }}"
+                   {% if typ == geraetetyp %}aria-current="true"{% endif %}>{{ eintrag[0] }}</a>
+            {% endfor %}
+        </nav>
+    {% endif %}
 </div>
 
 <div class="box">
@@ -90,6 +135,8 @@
                     </a>
                 </td>
             </tr>
+            {% else %}
+            <tr><td colspan="12">Keine passenden Geräte gefunden.</td></tr>
             {% endfor %}
         </table>
     </div>

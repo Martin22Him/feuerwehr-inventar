@@ -1474,10 +1474,21 @@ def startseite():
         geraete_in_pruefung=geraete_in_pruefung
     )
 
+ATEMSCHUTZ_KATEGORIE = "Atemschutzgerät"
+ATEMSCHUTZ_TYPEN = {
+    "vollmaske": ("Vollmasken", r"vollmasken?"),
+    "filter": ("Filter", r"filter"),
+    "fluchthaube": ("Fluchthauben", r"fluchthauben?"),
+    "lungenautomat": ("Lungenautomaten", r"lungenautomat(?:en)?"),
+    "druckgasbehaelter": ("Druckgasbehälter", r"druckgasbeh(?:ä|ae)lter(?:n)?"),
+}
+
+
 @app.route("/geraete")
 @app.route("/geraete/lager", defaults={"lager": True}, endpoint="geraetelager")
+@app.route("/atemschutz", defaults={"atemschutz": True}, endpoint="atemschutz")
 @geraetewart_required
-def geraete(lager=False):
+def geraete(lager=False, atemschutz=False):
     df = lade_geraete_aus_db()
 
     aktive_wehr = get_aktive_wehr_id()
@@ -1490,29 +1501,37 @@ def geraete(lager=False):
         df = df[df["aktiv"].astype(str).str.lower().isin(["true", "t", "1"])]
 
     fahrzeug = "Lager" if lager else request.args.get("fahrzeug", "")
-    kategorie = request.args.get("kategorie", "")
-    suche = request.args.get("suche", "")
+    kategorie = ATEMSCHUTZ_KATEGORIE if atemschutz else request.args.get("kategorie", "")
+    atemschutz = atemschutz or (not lager and kategorie == ATEMSCHUTZ_KATEGORIE)
+    suche = request.args.get("suche", "").strip()
+    geraetetyp = request.args.get("typ", "") if atemschutz else ""
+    if geraetetyp not in ATEMSCHUTZ_TYPEN:
+        geraetetyp = ""
 
+    if atemschutz:
+        df = df[df["kategorie"] == ATEMSCHUTZ_KATEGORIE]
     alle_fahrzeuge = sorted(df["fahrzeug"].dropna().unique())
     alle_kategorien = sorted(df["kategorie"].dropna().unique())
 
     if fahrzeug:
         df = df[df["fahrzeug"] == fahrzeug]
-
-    if kategorie:
+    if kategorie and not atemschutz:
         df = df[df["kategorie"] == kategorie]
+    if geraetetyp:
+        muster = ATEMSCHUTZ_TYPEN[geraetetyp][1]
+        df = df[df["name"].fillna("").str.casefold().str.contains(rf"\b{muster}\b", na=False)]
 
     if suche:
         suchtext = suche.lower()
         df = df[
-            df["interne_nummer"].astype(str).str.lower().str.contains(suchtext, na=False) |
-            df["name"].astype(str).str.lower().str.contains(suchtext, na=False) |
-            df["kategorie"].astype(str).str.lower().str.contains(suchtext, na=False) |
-            df["fahrzeug"].astype(str).str.lower().str.contains(suchtext, na=False) |
-            df["fachnummer"].astype(str).str.lower().str.contains(suchtext, na=False) |
-            df["bemerkung"].astype(str).str.lower().str.contains(suchtext, na=False) |
-            df["hersteller"].astype(str).str.lower().str.contains(suchtext, na=False) |
-            df["barcode"].astype(str).str.lower().str.contains(suchtext, na=False)
+            df["interne_nummer"].astype(str).str.lower().str.contains(suchtext, na=False, regex=False) |
+            df["name"].astype(str).str.lower().str.contains(suchtext, na=False, regex=False) |
+            df["kategorie"].astype(str).str.lower().str.contains(suchtext, na=False, regex=False) |
+            df["fahrzeug"].astype(str).str.lower().str.contains(suchtext, na=False, regex=False) |
+            df["fachnummer"].astype(str).str.lower().str.contains(suchtext, na=False, regex=False) |
+            df["bemerkung"].astype(str).str.lower().str.contains(suchtext, na=False, regex=False) |
+            df["hersteller"].astype(str).str.lower().str.contains(suchtext, na=False, regex=False) |
+            df["barcode"].astype(str).str.lower().str.contains(suchtext, na=False, regex=False)
         ]
 
     daten = df.to_dict(orient="records")
@@ -1520,6 +1539,9 @@ def geraete(lager=False):
     return render_template(
         "geraete.html",
         lager=lager,
+        atemschutz=atemschutz,
+        atemschutz_typen=ATEMSCHUTZ_TYPEN,
+        geraetetyp=geraetetyp,
         daten=daten,
         fahrzeug=fahrzeug,
         kategorie=kategorie,
@@ -1542,11 +1564,16 @@ def geraete_ausser_dienst():
     if "aktiv" in df.columns:
         df = df[df["aktiv"].astype(str).str.lower().isin(["false", "f", "0"])]
 
+    atemschutz = request.args.get("atemschutz") == "1"
+    if atemschutz:
+        df = df[df["kategorie"] == ATEMSCHUTZ_KATEGORIE]
+
     daten = df.to_dict(orient="records")
 
     return render_template(
         "geraete_ausser_dienst.html",
-        daten=daten
+        daten=daten,
+        atemschutz=atemschutz
     )
 
 @app.route("/geraet/<int:id>/loeschen", methods=["GET", "POST"])
