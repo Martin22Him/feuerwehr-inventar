@@ -61,6 +61,7 @@
         {% endif %}
 
         <button type="submit">Filtern</button>
+        <button type="submit" name="export" value="xlsx">Excel exportieren</button>
 
         <a href="{{ url_for('geraete_ausser_dienst', atemschutz='1' if atemschutz else None) }}"
            class="nav-button"
