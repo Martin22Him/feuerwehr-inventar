@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Prüfplanung{% endblock %}
+{% block content %}
+<div class="box">
+    <h2>Prüfplanung für {{ geraet.name }}</h2>
+    <p>Eine leere Frist entfernt die zugehörige Regel beim Speichern.</p>
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% for regel in regeln + [{}] %}
+        <fieldset>
+            <legend>{{ 'Weitere Regel' if loop.last else 'Prüfregel ' ~ loop.index }}</legend>
+            <p><label>Prüfart <input name="art" value="{{ regel.art|default('') }}"></label></p>
+            <p><label>Prüfstelle <input name="pruefstelle" value="{{ regel.pruefstelle|default('') }}"></label></p>
+            <p><label>Frist oder Anlass <input name="frist" value="{{ regel.frist|default('') }}" size="75"></label></p>
+            <p><label>Prüfpunkte oder Hinweise <textarea name="hinweise" rows="4" cols="65">{{ regel.hinweise|default('') }}</textarea></label></p>
+        </fieldset>
+        {% endfor %}
+        <button type="submit">Prüfplanung speichern</button>
+        <a class="nav-button" href="{{ url_for('geraet_detail', id=geraet.id) }}">Zurück</a>
+    </form>
+</div>
+{% endblock %}

@@ -40,6 +40,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 
 import requests
+from geraete_import import geraete_merkmale, lies_geraete_import, pruefregeln
 
 app = Flask(__name__)
 
@@ -379,6 +380,21 @@ def initialisiere_datenbank():
             wehr_id BIGINT NOT NULL,
             ablauf BIGINT NOT NULL,
             daten TEXT NOT NULL
+        )
+    """)
+
+    db_execute(cursor, """
+        CREATE TABLE IF NOT EXISTS geraete_excel_vorschauen (
+            token TEXT PRIMARY KEY, benutzer_id BIGINT NOT NULL,
+            wehr_id BIGINT NOT NULL, ablauf BIGINT NOT NULL, daten TEXT NOT NULL
+        )
+    """)
+    db_execute(cursor, """
+        CREATE TABLE IF NOT EXISTS geraete_pruefregeln (
+            geraet_id BIGINT NOT NULL REFERENCES geraete(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL, art TEXT NOT NULL, pruefstelle TEXT NOT NULL,
+            frist TEXT NOT NULL, hinweise TEXT NOT NULL,
+            PRIMARY KEY (geraet_id, position)
         )
     """)
 
@@ -1619,6 +1635,203 @@ def geraete(lager=False, atemschutz=False):
         kategorien=alle_kategorien
     )
 
+@app.route("/geraete/excel", methods=["GET", "POST"])
+@geraetewart_required
+def geraete_excel():
+    wehr_id = get_aktive_wehr_id()
+    if not wehr_id:
+        flash("Bitte zuerst die Zielwehr auswählen.", "danger")
+        return redirect(url_for("geraete"))
+    db = hole_db_verbindung()
+    try:
+        cur = db.cursor()
+        speichern = request.form.get("aktion") == "speichern"
+        if speichern and not USING_POSTGRES:
+            cur.execute("BEGIN IMMEDIATE")
+        sperre = " FOR UPDATE" if speichern and USING_POSTGRES else ""
+        db_execute(cur, "SELECT id, name FROM wehren WHERE id = ? AND aktiv = 1" + sperre, (wehr_id,))
+        wehr = cur.fetchone()
+        if not wehr:
+            abort(404)
+        if request.method == "GET":
+            return render_template("geraete_excel.html", wehr=wehr)
+        db_execute(cur, "SELECT id, name, schluessel, typ FROM fahrzeuge WHERE wehr_id = ? AND aktiv = 1 ORDER BY name, id", (wehr_id,))
+        fahrzeuge = [dict(r) for r in cur.fetchall()]
+        db_execute(cur, """SELECT id, name, fahrzeug, fachnummer, interne_nummer, barcode, aktiv
+                           FROM geraete WHERE wehr_id = ? ORDER BY id""", (wehr_id,))
+        bestand = [dict(r) for r in cur.fetchall()]
+        jetzt = int(time())
+        db_execute(cur, "DELETE FROM geraete_excel_vorschauen WHERE ablauf < ?", (jetzt,))
+        token = request.form.get("token", "")
+        if speichern:
+            db_execute(cur, """SELECT daten FROM geraete_excel_vorschauen
+                               WHERE token = ? AND benutzer_id = ? AND wehr_id = ?""" + sperre,
+                       (token, current_user.id, wehr_id))
+            gespeichert = cur.fetchone()
+            if not gespeichert:
+                raise ValueError("Die Vorschau ist abgelaufen. Bitte die Datei erneut hochladen.")
+            daten = json.loads(gespeichert["daten"])
+            if daten["bestand"] != bestand or daten["fahrzeuge"] != fahrzeuge:
+                raise ValueError("Der Bestand hat sich seit der Vorschau geändert. Bitte erneut hochladen.")
+            mode, zeilen = daten["modus"], daten["zeilen"]
+        else:
+            mode = request.form.get("modus")
+            datei = request.files.get("datei")
+            if mode not in ("update", "vorlage") or not datei or not datei.filename.lower().endswith(".xlsx"):
+                raise ValueError("Bitte einen Importmodus und eine XLSX-Datei auswählen.")
+            zeilen = lies_geraete_import(datei.stream)
+
+        aktive_geraete = {str(r["id"]): r for r in bestand if r["aktiv"]}
+        ids = Counter(z.get("id") for z in zeilen)
+        vorhandene_namen = {(r["name"] or "").strip().casefold() for r in bestand}
+        for z in zeilen:
+            ziel = aktive_geraete.get(z.get("id"))
+            if mode == "vorlage":
+                z["fehler"] = ""
+                z["hinweis"] = "Ähnlicher Gerätename bereits vorhanden." if z["name"].casefold() in vorhandene_namen else ""
+                continue
+            if not ziel or ids[z.get("id")] != 1:
+                z["fehler"] = "Geräte-ID fehlt, ist doppelt oder gehört keinem aktiven Gerät dieser Wehr."
+            elif ziel["name"].strip().casefold() != z["name"].casefold() or z.get("wehr", "").casefold() != wehr["name"].casefold():
+                z["fehler"] = "Gerätename oder Wehr stimmt nicht mit dem Bestand überein."
+            else:
+                z["fehler"] = ""
+        standorte = sorted({z.get("standort", "").strip() for z in zeilen})
+        if not speichern:
+            token = token_urlsafe(24)
+            daten = json.dumps(dict(modus=mode, zeilen=zeilen, fahrzeuge=fahrzeuge, bestand=bestand), default=str)
+            db_execute(cur, """INSERT INTO geraete_excel_vorschauen (token, benutzer_id, wehr_id, ablauf, daten)
+                               VALUES (?, ?, ?, ?, ?)""", (token, current_user.id, wehr_id, jetzt + 1800, daten))
+            db.commit()
+            return render_template("geraete_excel.html", wehr=wehr, zeilen=zeilen, modus=mode,
+                                   token=token, standorte=standorte, fahrzeuge=fahrzeuge,
+                                   nummern_vorbelegen=request.form.get("nummern_vorbelegen") == "1")
+
+        gewaehlt = set(request.form.getlist("zeile"))
+        auswahl = [z for z in zeilen if str(z["zeile"]) in gewaehlt]
+        if not auswahl or len(auswahl) != len(gewaehlt) or any(z["fehler"] for z in auswahl):
+            raise ValueError("Bitte gültige Gerätezeilen zur Übernahme auswählen.")
+        if mode == "update":
+            for z in auswahl:
+                speichere_geraete_pruefregeln(cur, aktive_geraete[z["id"]]["id"], pruefregeln(z))
+        else:
+            importiere_geraete_vorlage(cur, wehr_id, auswahl, standorte, fahrzeuge, bestand)
+        db_execute(cur, "DELETE FROM geraete_excel_vorschauen WHERE token = ?", (token,))
+        db.commit()
+        flash(f"{len(auswahl)} Gerätezeilen übernommen.", "success")
+        return redirect(url_for("geraete"))
+    except (ValueError, KeyError, BadZipFile, InvalidFileException, ParseError) as exc:
+        db.rollback()
+        flash(str(exc) if isinstance(exc, ValueError) else "Die Excel-Datei konnte nicht gelesen werden.", "danger")
+        return redirect(url_for("geraete_excel"))
+    except (sqlite3.DatabaseError, PsycopgError):
+        db.rollback()
+        app.logger.exception("Geräteimport fehlgeschlagen")
+        flash("Der Import wurde abgebrochen. Bitte erstelle eine neue Vorschau.", "danger")
+        return redirect(url_for("geraete_excel"))
+    finally:
+        db.close()
+
+
+def speichere_geraete_pruefregeln(cursor, geraet_id, regeln):
+    db_execute(cursor, "DELETE FROM geraete_pruefregeln WHERE geraet_id = ?", (geraet_id,))
+    for nr, regel in enumerate(regeln, 1):
+        db_execute(cursor, """INSERT INTO geraete_pruefregeln
+                            (geraet_id, position, art, pruefstelle, frist, hinweise)
+                            VALUES (?, ?, ?, ?, ?, ?)""", (geraet_id, nr, *regel))
+
+
+def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, bestand):
+    nach_id = {str(f["id"]): f for f in fahrzeuge}
+    nach_name = {f["name"].strip().casefold(): f for f in fahrzeuge if f["name"]}
+    belegt = {geraete_merkmale(g) for g in bestand}
+    barcodes = {str(g["barcode"]).strip().casefold() for g in bestand if g["barcode"]}
+    zuordnung = {}
+    neu = []
+    for z in zeilen:
+        nr = z["zeile"]
+        quelle = z.get("standort", "").strip()
+        if quelle not in zuordnung:
+            index = standorte.index(quelle)
+            wahl = request.form.get(f"fahrzeug_{index}", "")
+            if wahl in nach_id:
+                zuordnung[quelle] = nach_id[wahl]
+            elif wahl == "neu":
+                name = request.form.get(f"fahrzeugname_{index}", "").strip()
+                if not name or len(name) > 120:
+                    raise ValueError("Bitte für jeden neuen Standort einen gültigen Namen angeben.")
+                fahrzeug = nach_name.get(name.casefold())
+                if not fahrzeug:
+                    typ = "lager" if name.casefold() == "lager" else "fahrzeug"
+                    schluessel = f"import-{wehr_id}-{token_urlsafe(12).lower()}"
+                    db_execute(cur, """INSERT INTO fahrzeuge (wehr_id, schluessel, name, typ, aktiv)
+                                       VALUES (?, ?, ?, ?, 1) RETURNING id""", (wehr_id, schluessel, name, typ))
+                    fahrzeug = {"id": cur.fetchone()["id"], "name": name}
+                    nach_name[name.casefold()] = fahrzeug
+                zuordnung[quelle] = fahrzeug
+            else:
+                raise ValueError(f"Bitte den Standort „{quelle or 'ohne Standort'}“ zuordnen.")
+        fahrzeug = zuordnung[quelle]
+        nummer = request.form.get(f"nummer_{nr}", "").strip()
+        barcode = request.form.get(f"barcode_{nr}", "").strip()
+        if len(nummer) > 120 or len(barcode) > 120:
+            raise ValueError(f"Zeile {nr}: Interne Nummer und Barcode dürfen höchstens 120 Zeichen haben.")
+        merkmale = geraete_merkmale(dict(name=z["name"], fahrzeug=fahrzeug["name"], fachnummer=z.get("fach"),
+                                          interne_nummer=nummer, barcode=barcode))
+        if merkmale in belegt or (barcode and barcode.casefold() in barcodes):
+            raise ValueError(f"Zeile {nr}: Gerät oder Barcode ist in dieser Wehr bereits vorhanden.")
+        belegt.add(merkmale)
+        if barcode:
+            barcodes.add(barcode.casefold())
+        neu.append((z, fahrzeug, nummer, barcode))
+    for z, fahrzeug, nummer, barcode in neu:
+        db_execute(cur, """INSERT INTO geraete (wehr_id, fahrzeug_id, fahrzeug, name, fachnummer,
+                            interne_nummer, barcode, kategorie, hersteller, anzahl)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                   (wehr_id, fahrzeug["id"], fahrzeug["name"], z["name"], z.get("fach", ""), nummer,
+                    barcode, z.get("kategorie", ""), z.get("hersteller", ""), z["anzahl"]))
+        speichere_geraete_pruefregeln(cur, cur.fetchone()["id"], pruefregeln(z))
+
+
+@app.route("/geraet/<int:id>/pruefplanung", methods=["GET", "POST"])
+@geraetewart_required
+def geraet_pruefplanung(id):
+    db = hole_db_verbindung()
+    try:
+        cur = db.cursor()
+        speichern = request.method == "POST"
+        if speichern and not USING_POSTGRES:
+            cur.execute("BEGIN IMMEDIATE")
+        db_execute(cur, "SELECT id, name, wehr_id FROM geraete WHERE id = ?", (id,))
+        geraet = cur.fetchone()
+        if not geraet:
+            abort(404)
+        if not darf_geraet_sehen(geraet):
+            abort(403)
+        if speichern and USING_POSTGRES:
+            db_execute(cur, "SELECT id FROM wehren WHERE id = ? FOR UPDATE", (geraet["wehr_id"],))
+        db_execute(cur, """SELECT art, pruefstelle, frist, hinweise FROM geraete_pruefregeln
+                            WHERE geraet_id = ? ORDER BY position""", (id,))
+        regeln = [dict(r) for r in cur.fetchall()]
+        if speichern:
+            daten = [request.form.getlist(feld) for feld in ("art", "pruefstelle", "frist", "hinweise")]
+            regeln_neu = []
+            if len({len(spalte) for spalte in daten}) != 1 or len(daten[0]) > 50:
+                abort(400)
+            for art, stelle, frist, hinweise in zip(*daten):
+                if any(len(s) > 12000 for s in (art, stelle, frist, hinweise)):
+                    abort(400)
+                if frist.strip():
+                    regeln_neu.append((art.strip(), stelle.strip(), frist.strip(), hinweise.strip()))
+            speichere_geraete_pruefregeln(cur, id, regeln_neu)
+            db.commit()
+            flash("Prüfplanung gespeichert.", "success")
+            return redirect(url_for("geraet_detail", id=id))
+        return render_template("geraete_pruefregeln.html", geraet=geraet, regeln=regeln)
+    finally:
+        db.close()
+
+
 @app.route("/geraete/ausser-dienst")
 @geraetewart_required
 def geraete_ausser_dienst():
@@ -1693,6 +1906,7 @@ def geraet_loeschen(id):
                 hat_pruefdaten=hat_pruefdaten,
             ), status
 
+        db_execute(cursor, "DELETE FROM geraete_pruefregeln WHERE geraet_id = ?", (id,))
         db_execute(cursor, "DELETE FROM geraete WHERE id = ?" + wehr_filter, params)
         verbindung.commit()
         flash("Gerät wurde endgültig gelöscht.", "success")
@@ -5942,11 +6156,15 @@ def geraet_detail(id):
         ORDER BY p.pruefdatum DESC, p.id DESC
     """, (id,))
     protokolle = cursor.fetchall()
+    db_execute(cursor, """SELECT art, pruefstelle, frist, hinweise FROM geraete_pruefregeln
+                          WHERE geraet_id = ? ORDER BY position""", (id,))
+    pruefregeln_geraet = cursor.fetchall()
 
     verbindung.close()
 
     return render_template(
         "geraet_detail.html",
+        pruefregeln=pruefregeln_geraet,
         geraet=geraet,
         historie=historie,
         protokolle=protokolle,

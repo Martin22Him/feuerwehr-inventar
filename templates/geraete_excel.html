@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Geräte aus Excel importieren{% endblock %}
+{% block content %}
+<div class="box">
+    <h2>Geräte aus Excel importieren</h2>
+    <p>Zielwehr <strong>{{ wehr.name }}</strong></p>
+    <form method="post" enctype="multipart/form-data">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="modus">Importmodus</label>
+        <select id="modus" name="modus">
+            <option value="update">Prüfplanung für bestehende Geräte übernehmen</option>
+            <option value="vorlage" {% if modus == 'vorlage' %}selected{% endif %}>Geräte aus Vorlage hinzufügen</option>
+        </select>
+        <label for="datei">Excel-Datei</label>
+        <input id="datei" type="file" name="datei" accept=".xlsx" required>
+        <label><input type="checkbox" name="nummern_vorbelegen" value="1"> Nummern und Barcodes aus einer bereits angepassten Vorlage vorbelegen</label>
+        <button type="submit">Vorschau öffnen</button>
+    </form>
+    <p>Verwende das Tabellenblatt „Geräte und Prüfplanung“ aus dem Geräteexport. Im Vorlagenmodus kannst du Geräte auswählen und neue Nummern für die Zielwehr vergeben.</p>
+    <a class="nav-button" href="{{ url_for('geraete') }}">Zur Geräteliste</a>
+</div>
+{% if zeilen %}
+<div class="box">
+    <h2>Importvorschau</h2>
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="aktion" value="speichern">
+        <input type="hidden" name="token" value="{{ token }}">
+        {% if modus == 'vorlage' %}
+        <h3>Standorte zuordnen</h3>
+        {% for ort in standorte %}
+        <p>
+            <label for="fahrzeug_{{ loop.index0 }}">{{ ort or 'Ohne Standort' }}</label>
+            <select id="fahrzeug_{{ loop.index0 }}" name="fahrzeug_{{ loop.index0 }}">
+                <option value="">Bitte zuordnen</option>
+                {% for f in fahrzeuge %}
+                <option value="{{ f.id }}" {% if f.name and f.name|lower == ort|lower %}selected{% endif %}>{{ f.name }} ({{ f.schluessel }})</option>
+                {% endfor %}
+                <option value="neu">Neu anlegen</option>
+            </select>
+            <input name="fahrzeugname_{{ loop.index0 }}" value="{{ ort }}" maxlength="120" aria-label="Name des neuen Standorts für {{ ort or 'Geräte ohne Standort' }}">
+        </p>
+        {% endfor %}
+        {% endif %}
+        <div style="overflow-x:auto">
+            <table>
+                <thead><tr><th>Übernehmen</th><th>Excel-Zeile</th><th>Gerät</th><th>Standort / Fach</th><th>Prüfplanung</th>
+                    {% if modus == 'vorlage' %}<th>Interne Nummer</th><th>Barcode</th>{% endif %}<th>Hinweis</th></tr></thead>
+                <tbody>
+                {% for z in zeilen %}
+                <tr>
+                    <td><input type="checkbox" name="zeile" value="{{ z.zeile }}" aria-label="Zeile {{ z.zeile }} übernehmen"
+                        {% if z.fehler %}disabled{% elif modus == 'update' and z.frist %}checked{% endif %}></td>
+                    <td>{{ z.zeile }}</td><td>{{ z.name }}{% if z.anzahl > 1 %} ({{ z.anzahl }}){% endif %}</td>
+                    <td>{{ z.standort }} {{ z.fach }}</td><td>{{ z.art }} {{ z.frist }}</td>
+                    {% if modus == 'vorlage' %}
+                    <td><input name="nummer_{{ z.zeile }}" value="{{ z.nummer|default('') if nummern_vorbelegen else '' }}" maxlength="120" aria-label="Interne Nummer für Zeile {{ z.zeile }}"></td>
+                    <td><input name="barcode_{{ z.zeile }}" value="{{ z.barcode|default('') if nummern_vorbelegen else '' }}" maxlength="120" aria-label="Barcode für Zeile {{ z.zeile }}"></td>
+                    {% endif %}
+                    <td>{{ z.fehler or z.hinweis or '' }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <button type="submit">Ausgewählte Geräte übernehmen</button>
+    </form>
+</div>
+{% endif %}
+{% endblock %}

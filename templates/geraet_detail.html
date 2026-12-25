@@ -6,6 +6,20 @@
 
 <div class="box">
     <h2>Gerätedetails</h2>
+    {% if pruefregeln or geraete_bearbeiten %}
+    <h3>Prüfplanung</h3>
+    {% if pruefregeln %}
+    <ul>
+        {% for regel in pruefregeln %}
+        <li><strong>{{ regel.frist }}</strong>{% if regel.art %} · {{ regel.art }}{% endif %}{% if regel.pruefstelle %} · {{ regel.pruefstelle }}{% endif %}</li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+    {% if geraete_bearbeiten %}
+    <a class="nav-button" href="{{ url_for('geraet_pruefplanung', id=geraet.id) }}">Prüfplanung bearbeiten</a>
+    {% endif %}
+    {% endif %}
+
 
     {% if not geraet["aktiv"] %}
     <div style="
