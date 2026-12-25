@@ -1690,7 +1690,7 @@ def geraete_excel():
                 raise ValueError("Bitte einen Importmodus auswählen.")
             if datei is None:
                 raise ValueError("Es wurde keine Datei übertragen. Bitte die XLSX-Datei erneut auswählen.")
-            zeilen = lies_geraete_import(datei.stream)
+            zeilen = lies_geraete_import(datei.stream, vorlage=mode == "vorlage")
 
         aktive_geraete = {str(r["id"]): r for r in bestand if r["aktiv"]}
         ids = Counter(z.get("id") for z in zeilen)
