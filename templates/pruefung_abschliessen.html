@@ -16,9 +16,29 @@
     </p>
 </div>
 
+{% if regeln %}
+<div class="box">
+    <form method="get">
+        {% if ausgewaehltes_schema_id %}<input type="hidden" name="schema_id" value="{{ ausgewaehltes_schema_id }}">{% endif %}
+        <label for="regel">Prüfregel auswählen</label>
+        <select id="regel" name="regel">
+            <option value="">Allgemeine Geräteprüfung</option>
+            {% for regel in regeln %}
+              <option value="{{ regel.position }}" {% if aktive_regel and aktive_regel.position == regel.position %}selected{% endif %}>{{ regel.frist }}</option>
+            {% endfor %}
+        </select>
+        <button type="submit">Prüfregel laden</button>
+    </form>
+</div>
+{% endif %}
 <div class="box">
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% if aktive_regel %}
+        <input type="hidden" name="regel" value="{{ aktive_regel.position }}">
+        <input type="hidden" name="regelfrist" value="{{ aktive_regel.frist }}">
+        <p><strong>{{ aktive_regel.frist }}</strong>{% if aktive_regel.pruefstelle %} · {{ aktive_regel.pruefstelle }}{% endif %}</p>
+        {% endif %}
 
         <h3>Prüfschema</h3>
 
@@ -28,7 +48,7 @@
                     <label>Prüfschema auswählen:</label><br>
                     <select
                         name="schema_id"
-                        onchange="window.location='{{ url_for('geraet_pruefung_abschliessen', id=geraet['id']) }}?schema_id=' + this.value"
+                        onchange="const url = new URL(window.location.href); url.searchParams.set('schema_id', this.value); window.location = url;"
                         required
                     >
                         <option value="">Bitte auswählen</option>
@@ -70,10 +90,14 @@
             <input type="text" name="pruefdatum" placeholder="YYYY-MM-DD" required>
         </p>
 
+        {% if aktive_regel %}
+        {% if aktive_regel.monate %}<p>Nach bestandener Prüfung berechnet das System die nächste Fälligkeit dieser Regel.</p>{% endif %}
+        {% else %}
         <p>
             <label>Neues Ablaufdatum:</label><br>
             <input type="text" name="ablaufdatum" placeholder="YYYY-MM-DD" required>
         </p>
+        {% endif %}
 
         <p>
             <label>Prüfstelle:</label><br>
