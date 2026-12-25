@@ -1686,8 +1686,10 @@ def geraete_excel():
         else:
             mode = request.form.get("modus")
             datei = request.files.get("datei")
-            if mode not in ("update", "vorlage") or not datei or not datei.filename.lower().endswith(".xlsx"):
-                raise ValueError("Bitte einen Importmodus und eine XLSX-Datei auswählen.")
+            if mode not in ("update", "vorlage"):
+                raise ValueError("Bitte einen Importmodus auswählen.")
+            if datei is None:
+                raise ValueError("Es wurde keine Datei übertragen. Bitte die XLSX-Datei erneut auswählen.")
             zeilen = lies_geraete_import(datei.stream)
 
         aktive_geraete = {str(r["id"]): r for r in bestand if r["aktiv"]}

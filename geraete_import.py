@@ -17,6 +17,8 @@ SPALTEN = {
 
 def lies_geraete_import(datei):
     daten = datei.read(5_000_001)
+    if not daten:
+        raise ValueError("Die übertragene Datei ist leer. Bitte die XLSX-Datei erneut auswählen.")
     if len(daten) > 5_000_000:
         raise ValueError("Die Excel-Datei darf höchstens 5 MB groß sein.")
     with ZipFile(BytesIO(daten)) as archiv:

@@ -4,6 +4,10 @@
 <div class="box">
     <h2>Geräte aus Excel importieren</h2>
     <p>Zielwehr <strong>{{ wehr.name }}</strong></p>
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="alert"><strong>{{ meldung }}</strong></p>
+    {% endfor %}
+    {% if not zeilen %}
     <form method="post" enctype="multipart/form-data">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <label for="modus">Importmodus</label>
@@ -12,16 +16,19 @@
             <option value="vorlage" {% if modus == 'vorlage' %}selected{% endif %}>Geräte aus Vorlage hinzufügen</option>
         </select>
         <label for="datei">Excel-Datei</label>
-        <input id="datei" type="file" name="datei" accept=".xlsx" required>
+        <input id="datei" type="file" name="datei" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
         <label><input type="checkbox" name="nummern_vorbelegen" value="1"> Nummern und Barcodes aus einer bereits angepassten Vorlage vorbelegen</label>
         <button type="submit">Vorschau öffnen</button>
     </form>
     <p>Verwende das Tabellenblatt „Geräte und Prüfplanung“ aus dem Geräteexport. Im Vorlagenmodus kannst du Geräte auswählen und neue Nummern für die Zielwehr vergeben.</p>
     <a class="nav-button" href="{{ url_for('geraete') }}">Zur Geräteliste</a>
+    {% endif %}
 </div>
 {% if zeilen %}
 <div class="box">
     <h2>Importvorschau</h2>
+    <p>{{ zeilen|length }} Gerätezeilen eingelesen. Prüfe die Auswahl und bestätige anschließend die Übernahme.</p>
+    <a class="nav-button" href="{{ url_for('geraete_excel') }}">Andere Datei auswählen</a>
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="aktion" value="speichern">
