@@ -28,7 +28,41 @@
     </form>
 </div>
 
+{% if faellige_regeln or ohne_pruefdatum %}
 <div class="box">
+    <h3>Fälligkeiten aus Prüfregeln</h3>
+    {% if faellige_regeln %}
+    <div class="table-wrapper">
+        <table class="inventar-tabelle">
+            <thead><tr><th>Gerät</th><th>Standort</th><th>Prüfregel</th><th>Prüfstelle</th><th>Nächste Prüfung</th>{% if geraete_bearbeiten %}<th>Aktion</th>{% endif %}</tr></thead>
+            <tbody>
+            {% for regel in faellige_regeln %}
+            <tr class="{{ 'status-' ~ regel.statusfarbe if regel.statusfarbe != 'normal' else '' }}">
+                <td><a href="{{ url_for('geraet_detail', id=regel.geraet.id) }}">{{ regel.geraet.name }}</a> {{ regel.geraet.interne_nummer or '' }}</td>
+                <td>{{ regel.geraet.fahrzeug }}</td><td>{{ regel.frist }}</td><td>{{ regel.pruefstelle }}</td>
+                <td>{{ regel.faelligkeit.strftime('%d.%m.%Y') }}</td>
+                {% if geraete_bearbeiten %}<td><a href="{{ url_for('geraet_pruefung_abschliessen', id=regel.geraet.id, regel=regel.position) }}">Prüfung erfassen</a></td>{% endif %}
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    {% if ohne_pruefdatum %}
+    <details>
+        <summary>Letztes Prüfdatum fehlt ({{ ohne_pruefdatum|length }} Prüfregeln)</summary>
+        <ul>
+        {% for regel in ohne_pruefdatum %}
+            <li><a href="{{ url_for('geraet_pruefplanung' if geraete_bearbeiten else 'geraet_detail', id=regel.geraet.id) }}">{{ regel.geraet.name }} · {{ regel.geraet.fahrzeug }} · {{ regel.frist }}</a></li>
+        {% endfor %}
+        </ul>
+    </details>
+    {% endif %}
+</div>
+{% endif %}
+
+<div class="box">
+    <h3>Ablaufdaten der Geräte</h3>
     <div class="table-wrapper">
         <table class="inventar-tabelle">
             <tr>
@@ -48,7 +82,6 @@
 
             {% for item in daten %}
             <tr class="{{ 'status-' ~ item['statusfarbe'] if item['statusfarbe'] != 'normal' else '' }}">
-            <tr>
                 <td>{{ item["interne_nummer"] }}</td>
                 <td>{{ item["barcode"] }}</td>
                 <td>{{ item["name"] }}</td>

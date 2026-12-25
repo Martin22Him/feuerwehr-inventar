@@ -4,7 +4,7 @@ import re
 import sqlite3
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from functools import wraps
 from io import BytesIO
 from pathlib import Path
@@ -41,6 +41,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, 
 
 import requests
 from geraete_import import geraete_merkmale, lies_geraete_import, pruefregeln
+from pruefintervalle import iso_pruefdatum, naechste_faelligkeit, regelintervall, validiere_monate
 
 app = Flask(__name__)
 
@@ -397,6 +398,14 @@ def initialisiere_datenbank():
             PRIMARY KEY (geraet_id, position)
         )
     """)
+
+    for spalte, typ in (("intervall_monate", "INTEGER"), ("letzte_pruefung", "TEXT")):
+        if USING_POSTGRES:
+            db_execute(cursor, f"ALTER TABLE geraete_pruefregeln ADD COLUMN IF NOT EXISTS {spalte} {typ}")
+        else:
+            db_execute(cursor, "PRAGMA table_info(geraete_pruefregeln)")
+            if not any(row["name"] == spalte for row in cursor.fetchall()):
+                db_execute(cursor, f"ALTER TABLE geraete_pruefregeln ADD COLUMN {spalte} {typ}")
 
     if USING_POSTGRES:
         db_execute(cursor, """
@@ -1734,11 +1743,21 @@ def geraete_excel():
 
 
 def speichere_geraete_pruefregeln(cursor, geraet_id, regeln):
+    bisher = {}
+    if any(len(regel) == 4 for regel in regeln):
+        db_execute(cursor, """SELECT art, pruefstelle, frist, intervall_monate, letzte_pruefung
+                              FROM geraete_pruefregeln WHERE geraet_id = ? ORDER BY position""", (geraet_id,))
+        for zeile in cursor.fetchall():
+            schluessel = (zeile["art"], zeile["pruefstelle"], zeile["frist"])
+            bisher.setdefault(schluessel, []).append((zeile["intervall_monate"], zeile["letzte_pruefung"]))
     db_execute(cursor, "DELETE FROM geraete_pruefregeln WHERE geraet_id = ?", (geraet_id,))
     for nr, regel in enumerate(regeln, 1):
+        if len(regel) == 4:
+            alte_werte = bisher.get(regel[:3])
+            regel = (*regel, *(alte_werte.pop(0) if alte_werte else (None, None)))
         db_execute(cursor, """INSERT INTO geraete_pruefregeln
-                            (geraet_id, position, art, pruefstelle, frist, hinweise)
-                            VALUES (?, ?, ?, ?, ?, ?)""", (geraet_id, nr, *regel))
+                            (geraet_id, position, art, pruefstelle, frist, hinweise, intervall_monate, letzte_pruefung)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (geraet_id, nr, *regel))
 
 
 def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, bestand):
@@ -1793,6 +1812,12 @@ def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, besta
         speichere_geraete_pruefregeln(cur, cur.fetchone()["id"], pruefregeln(z))
 
 
+def lade_geraete_pruefregeln(cursor, geraet_id):
+    db_execute(cursor, """SELECT position, art, pruefstelle, frist, hinweise, intervall_monate, letzte_pruefung
+                          FROM geraete_pruefregeln WHERE geraet_id = ? ORDER BY position""", (geraet_id,))
+    return [dict(row, monate=regelintervall(row), faelligkeit=naechste_faelligkeit(row)) for row in cursor.fetchall()]
+
+
 @app.route("/geraet/<int:id>/pruefplanung", methods=["GET", "POST"])
 @geraetewart_required
 def geraet_pruefplanung(id):
@@ -1810,19 +1835,25 @@ def geraet_pruefplanung(id):
             abort(403)
         if speichern and USING_POSTGRES:
             db_execute(cur, "SELECT id FROM wehren WHERE id = ? FOR UPDATE", (geraet["wehr_id"],))
-        db_execute(cur, """SELECT art, pruefstelle, frist, hinweise FROM geraete_pruefregeln
-                            WHERE geraet_id = ? ORDER BY position""", (id,))
-        regeln = [dict(r) for r in cur.fetchall()]
+        regeln = lade_geraete_pruefregeln(cur, id)
         if speichern:
-            daten = [request.form.getlist(feld) for feld in ("art", "pruefstelle", "frist", "hinweise")]
+            daten = [request.form.getlist(feld) for feld in
+                     ("art", "pruefstelle", "frist", "hinweise", "intervall_monate", "letzte_pruefung")]
             regeln_neu = []
             if len({len(spalte) for spalte in daten}) != 1 or len(daten[0]) > 50:
                 abort(400)
-            for art, stelle, frist, hinweise in zip(*daten):
+            for art, stelle, frist, hinweise, intervall, datum in zip(*daten):
                 if any(len(s) > 12000 for s in (art, stelle, frist, hinweise)):
                     abort(400)
-                if frist.strip():
-                    regeln_neu.append((art.strip(), stelle.strip(), frist.strip(), hinweise.strip()))
+                if not frist.strip():
+                    continue
+                monate = 0 if not intervall else (
+                    validiere_monate(int(intervall)) if re.fullmatch(r"[0-9]{1,4}", intervall) else None
+                )
+                if monate is None or (datum and not iso_pruefdatum(datum)):
+                    flash("Bitte ein gültiges Prüfdatum und ein Intervall zwischen 1 und 1.200 Monaten eingeben.", "danger")
+                    return redirect(url_for("geraet_pruefplanung", id=id))
+                regeln_neu.append((art.strip(), stelle.strip(), frist.strip(), hinweise.strip(), monate, datum or None))
             speichere_geraete_pruefregeln(cur, id, regeln_neu)
             db.commit()
             flash("Prüfplanung gespeichert.", "success")
@@ -1952,47 +1983,52 @@ def prueftermine():
             df["barcode"].astype(str).str.lower().str.contains(suchtext, na=False)
         ]
 
+    bestand = {int(row["id"]): row for row in df.to_dict(orient="records")}
+    faellige_regeln = []
+    ohne_pruefdatum = []
+    heute = date.today()
+    if bestand:
+        verbindung = hole_db_verbindung()
+        try:
+            cursor = verbindung.cursor()
+            wehr_filter, params = wehr_filter_sql("g")
+            db_execute(cursor, """
+                SELECT r.* FROM geraete_pruefregeln r JOIN geraete g ON g.id = r.geraet_id
+            """ + wehr_filter, params)
+            for regel in cursor.fetchall():
+                geraet = bestand.get(regel["geraet_id"])
+                if not geraet or str(geraet["aktiv"]).lower() not in ("true", "t", "1") or not regelintervall(regel):
+                    continue
+                faellig = naechste_faelligkeit(regel)
+                zeile = dict(regel, geraet=geraet, faelligkeit=faellig)
+                if faellig:
+                    zeile["statusfarbe"] = (
+                        "rot" if faellig < heute else "gelb" if faellig <= heute + timedelta(days=30) else "normal"
+                    )
+                    faellige_regeln.append(zeile)
+                else:
+                    ohne_pruefdatum.append(zeile)
+        finally:
+            verbindung.close()
+    faellige_regeln.sort(key=lambda r: (r["faelligkeit"], r["geraet"]["id"], r["position"]))
+    ohne_pruefdatum.sort(key=lambda r: (r["geraet"]["name"] or "", r["geraet"]["id"], r["position"]))
+
     df["ablaufdatum_sort"] = pd.to_datetime(df["ablaufdatum"], errors="coerce")
-    df = df[df["ablaufdatum_sort"].notna()]
-    df = df.sort_values("ablaufdatum_sort")
-
-    if df.empty:
-         daten = []
-
-         return render_template(
-             "prueftermine.html",
-             daten=daten,
-             fahrzeug=fahrzeug,
-             kategorie=kategorie,
-             suche=suche,
-             fahrzeuge=alle_fahrzeuge,
-             kategorien=alle_kategorien
-         )
-
-    heute = pd.Timestamp.today().normalize()
-    in_30_tagen = heute + pd.Timedelta(days=30)
-
-    def bestimme_status(row):
-        if row["pruefstatus"] == "in Prüfung":
-            return "blau"
-        if row["ablaufdatum_sort"] < heute:
-            return "rot"
-        if row["ablaufdatum_sort"] <= in_30_tagen:
-            return "gelb"
-        return "normal"
-
-    df["statusfarbe"] = df.apply(bestimme_status, axis=1)
-
+    df = df[df["ablaufdatum_sort"].notna()].sort_values("ablaufdatum_sort")
+    heute_timestamp = pd.Timestamp(heute)
     daten = df.to_dict(orient="records")
-
+    for item in daten:
+        item["statusfarbe"] = (
+            "blau" if item["pruefstatus"] == "in Prüfung"
+            else "rot" if item["ablaufdatum_sort"] < heute_timestamp
+            else "gelb" if item["ablaufdatum_sort"] <= heute_timestamp + pd.Timedelta(days=30)
+            else "normal"
+        )
     return render_template(
         "prueftermine.html",
-        daten=daten,
-        fahrzeug=fahrzeug,
-        kategorie=kategorie,
-        suche=suche,
-        fahrzeuge=alle_fahrzeuge,
-        kategorien=alle_kategorien
+        daten=daten, faellige_regeln=faellige_regeln, ohne_pruefdatum=ohne_pruefdatum,
+        fahrzeug=fahrzeug, kategorie=kategorie, suche=suche,
+        fahrzeuge=alle_fahrzeuge, kategorien=alle_kategorien,
     )
 
 
@@ -6156,9 +6192,7 @@ def geraet_detail(id):
         ORDER BY p.pruefdatum DESC, p.id DESC
     """, (id,))
     protokolle = cursor.fetchall()
-    db_execute(cursor, """SELECT art, pruefstelle, frist, hinweise FROM geraete_pruefregeln
-                          WHERE geraet_id = ? ORDER BY position""", (id,))
-    pruefregeln_geraet = cursor.fetchall()
+    pruefregeln_geraet = lade_geraete_pruefregeln(cursor, id)
 
     verbindung.close()
 
@@ -6258,6 +6292,19 @@ def geraet_pruefung_abschliessen(id):
         verbindung.close()
         abort(403)
 
+    if request.method == "POST":
+        if USING_POSTGRES:
+            db_execute(cursor, "SELECT id FROM wehren WHERE id = ? FOR UPDATE", (geraet["wehr_id"],))
+        else:
+            cursor.execute("BEGIN IMMEDIATE")
+
+    regeln = lade_geraete_pruefregeln(cursor, id)
+    gewaehlte_regel = request.values.get("regel", "")
+    regel = next((r for r in regeln if str(r["position"]) == gewaehlte_regel), None)
+    if gewaehlte_regel and not regel:
+        verbindung.close()
+        abort(400)
+
     db_execute(cursor, """
         SELECT *
         FROM pruefschemata
@@ -6300,6 +6347,23 @@ def geraet_pruefung_abschliessen(id):
         bemerkung = request.form.get("bemerkung", "")
         ergebnis = request.form.get("ergebnis", "bestanden")
         schema_id = request.form.get("schema_id") or None
+
+        if regel:
+            datum = iso_pruefdatum(pruefdatum)
+            if (not datum or datum > date.today()
+                    or request.form.get("regelfrist") != regel["frist"]):
+                verbindung.close()
+                flash("Bitte die Prüfregel erneut auswählen und ein gültiges Prüfdatum angeben.", "danger")
+                return redirect(url_for("geraet_pruefung_abschliessen", id=id))
+            ablaufdatum = None
+            pruefstelle = pruefstelle or regel["pruefstelle"]
+            bemerkung = f"Prüfregel: {regel['frist']}" + (f"\n{bemerkung}" if bemerkung else "")
+            if ergebnis == "bestanden" and (not regel["letzte_pruefung"] or pruefdatum >= regel["letzte_pruefung"]):
+                ablauf = naechste_faelligkeit(dict(regel, letzte_pruefung=pruefdatum))
+                ablaufdatum = ablauf.isoformat() if ablauf else None
+                db_execute(cursor, """UPDATE geraete_pruefregeln SET letzte_pruefung = ?
+                                      WHERE geraet_id = ? AND position = ?""",
+                           (pruefdatum, id, regel["position"]))
 
         if schemata and not schema_id:
             verbindung.close()
@@ -6376,19 +6440,22 @@ def geraet_pruefung_abschliessen(id):
             bemerkung
         ))
 
-        db_execute(cursor, """
-            UPDATE geraete
-            SET pruefstatus = 'frei',
-                pruefdatum = ?,
-                ablaufdatum = ?,
-                pruefstelle = ?
-            WHERE id = ?
-        """, (
-            pruefdatum,
-            ablaufdatum,
-            pruefstelle,
-            id
-        ))
+        if regel:
+            db_execute(cursor, "UPDATE geraete SET pruefstatus = 'frei' WHERE id = ?", (id,))
+        else:
+            db_execute(cursor, """
+                UPDATE geraete
+                SET pruefstatus = 'frei',
+                    pruefdatum = ?,
+                    ablaufdatum = ?,
+                    pruefstelle = ?
+                WHERE id = ?
+            """, (
+                pruefdatum,
+                ablaufdatum,
+                pruefstelle,
+                id
+            ))
 
         verbindung.commit()
         verbindung.close()
@@ -6409,7 +6476,9 @@ def geraet_pruefung_abschliessen(id):
         schemata=schemata,
         schema=schema,
         pruefpunkte=pruefpunkte,
-        ausgewaehltes_schema_id=ausgewaehltes_schema_id
+        ausgewaehltes_schema_id=ausgewaehltes_schema_id,
+        regeln=regeln,
+        aktive_regel=regel,
     )
 
 @app.route("/pruefprotokoll/<int:id>")

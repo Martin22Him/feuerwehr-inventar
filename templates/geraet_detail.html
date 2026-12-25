@@ -11,7 +11,10 @@
     {% if pruefregeln %}
     <ul>
         {% for regel in pruefregeln %}
-        <li><strong>{{ regel.frist }}</strong>{% if regel.art %} · {{ regel.art }}{% endif %}{% if regel.pruefstelle %} · {{ regel.pruefstelle }}{% endif %}</li>
+        <li><strong>{{ regel.frist }}</strong>{% if regel.art %} · {{ regel.art }}{% endif %}{% if regel.pruefstelle %} · {{ regel.pruefstelle }}{% endif %}
+            {% if regel.faelligkeit %} · fällig am {{ regel.faelligkeit.strftime('%d.%m.%Y') }}
+            {% elif regel.monate %} · letztes Prüfdatum fehlt{% endif %}
+        </li>
         {% endfor %}
     </ul>
     {% endif %}

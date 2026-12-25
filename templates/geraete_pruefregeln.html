@@ -3,7 +3,7 @@
 {% block content %}
 <div class="box">
     <h2>Prüfplanung für {{ geraet.name }}</h2>
-    <p>Eine leere Frist entfernt die zugehörige Regel beim Speichern.</p>
+    <p>Die nächste Fälligkeit ergibt sich aus dem letzten Prüftag und dem Intervall. Bei Prüfungen nach Anlass bleibt das Monatsintervall leer. Eine leere Frist entfernt die Regel.</p>
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {% for regel in regeln + [{}] %}
@@ -12,6 +12,9 @@
             <p><label>Prüfart <input name="art" value="{{ regel.art|default('') }}"></label></p>
             <p><label>Prüfstelle <input name="pruefstelle" value="{{ regel.pruefstelle|default('') }}"></label></p>
             <p><label>Frist oder Anlass <input name="frist" value="{{ regel.frist|default('') }}" size="75"></label></p>
+            <p><label>Intervall in Monaten <input type="number" name="intervall_monate" min="1" max="1200" value="{{ regel.monate or '' }}"></label></p>
+            <p><label>Letzte bestandene Prüfung <input type="date" name="letzte_pruefung" value="{{ regel.letzte_pruefung or '' }}"></label></p>
+            {% if regel.faelligkeit %}<p>Nächste Fälligkeit <strong>{{ regel.faelligkeit.strftime('%d.%m.%Y') }}</strong></p>{% endif %}
             <p><label>Prüfpunkte oder Hinweise <textarea name="hinweise" rows="4" cols="65">{{ regel.hinweise|default('') }}</textarea></label></p>
         </fieldset>
         {% endfor %}
