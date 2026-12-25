@@ -40,7 +40,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 
 import requests
-from geraete_import import geraete_merkmale, lies_geraete_import, pruefregeln
+from geraete_import import geraete_merkmale, lies_geraete_import, normalisiere_geraete_id, pruefregeln
 from pruefintervalle import iso_pruefdatum, naechste_faelligkeit, regelintervall, validiere_monate
 
 app = Flask(__name__)
@@ -1693,20 +1693,31 @@ def geraete_excel():
             zeilen = lies_geraete_import(datei.stream, vorlage=mode == "vorlage")
 
         aktive_geraete = {str(r["id"]): r for r in bestand if r["aktiv"]}
-        ids = Counter(z.get("id") for z in zeilen)
+        ids = Counter(normalisiere_geraete_id(z.get("id")) for z in zeilen)
         vorhandene_namen = {(r["name"] or "").strip().casefold() for r in bestand}
         for z in zeilen:
-            ziel = aktive_geraete.get(z.get("id"))
+            z["ziel_id"] = normalisiere_geraete_id(z.get("id"))
+            ziel = aktive_geraete.get(z["ziel_id"])
+            z["name_abweichend"] = False
+            z["hinweis"] = ""
             if mode == "vorlage":
                 z["fehler"] = ""
                 z["hinweis"] = "Ähnlicher Gerätename bereits vorhanden." if z["name"].casefold() in vorhandene_namen else ""
                 continue
-            if not ziel or ids[z.get("id")] != 1:
-                z["fehler"] = "Geräte-ID fehlt, ist doppelt oder gehört keinem aktiven Gerät dieser Wehr."
-            elif ziel["name"].strip().casefold() != z["name"].casefold() or z.get("wehr", "").casefold() != wehr["name"].casefold():
-                z["fehler"] = "Gerätename oder Wehr stimmt nicht mit dem Bestand überein."
+            if not z["ziel_id"]:
+                z["fehler"] = "Geräte-ID fehlt oder ist keine positive Ganzzahl."
+            elif ids[z["ziel_id"]] != 1:
+                z["fehler"] = "Geräte-ID kommt mehrfach in der Excel vor."
+            elif not ziel:
+                z["fehler"] = "Geräte-ID gehört keinem aktiven Gerät dieser Wehr."
+            elif z.get("wehr", "").casefold() != wehr["name"].casefold():
+                z["fehler"] = "Die Wehr in der Excel stimmt nicht mit der Zielwehr überein."
             else:
                 z["fehler"] = ""
+                bestandsname = ziel["name"] or ""
+                if bestandsname.strip().casefold() != z["name"].casefold():
+                    z["name_abweichend"] = True
+                    z["hinweis"] = f"Name im Bestand: {bestandsname or 'ohne Namen'}. Bitte Zeile nur auswählen, wenn die Zuordnung stimmt."
         standorte = sorted({z.get("standort", "").strip() for z in zeilen})
         if not speichern:
             token = token_urlsafe(24)
@@ -1724,7 +1735,7 @@ def geraete_excel():
             raise ValueError("Bitte gültige Gerätezeilen zur Übernahme auswählen.")
         if mode == "update":
             for z in auswahl:
-                speichere_geraete_pruefregeln(cur, aktive_geraete[z["id"]]["id"], pruefregeln(z))
+                speichere_geraete_pruefregeln(cur, aktive_geraete[z["ziel_id"]]["id"], pruefregeln(z))
         else:
             importiere_geraete_vorlage(cur, wehr_id, auswahl, standorte, fahrzeuge, bestand)
         db_execute(cur, "DELETE FROM geraete_excel_vorschauen WHERE token = ?", (token,))

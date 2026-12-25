@@ -105,3 +105,12 @@ def pruefregeln(eintrag):
 def geraete_merkmale(geraet):
     return tuple(str(geraet.get(feld) or "").strip().casefold()
                  for feld in ("name", "fahrzeug", "fachnummer", "interne_nummer", "barcode"))
+
+
+def normalisiere_geraete_id(wert):
+    """Erkennt Ganzzahl-IDs auch als numerischen Excel-Text mit Null-Nachkommastellen."""
+    treffer = re.fullmatch(r"([0-9]{1,19})(?:[.,]0+)?", str(wert or "").strip())
+    if not treffer:
+        return None
+    nummer = treffer[1].lstrip("0")
+    return nummer or None

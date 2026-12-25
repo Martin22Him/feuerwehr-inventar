@@ -57,8 +57,8 @@
                 {% for z in zeilen %}
                 <tr>
                     <td><input type="checkbox" name="zeile" value="{{ z.zeile }}" aria-label="Zeile {{ z.zeile }} übernehmen"
-                        {% if z.fehler %}disabled{% elif modus == 'update' and z.frist %}checked{% endif %}></td>
-                    <td>{{ z.zeile }}</td><td>{{ z.name }}{% if modus == 'vorlage' and z.anzahl > 1 %} ({{ z.anzahl }}){% endif %}</td>
+                        {% if z.fehler %}disabled{% elif modus == 'update' and z.frist and not z.name_abweichend %}checked{% endif %}></td>
+                    <td>{{ z.zeile }}</td><td>{{ z.name }}{% if modus == 'update' and z.ziel_id %}<br><small>ID {{ z.ziel_id }}</small>{% endif %}{% if modus == 'vorlage' and z.anzahl > 1 %} ({{ z.anzahl }}){% endif %}</td>
                     <td>{{ z.standort }} {{ z.fach }}</td><td>{{ z.art }} {{ z.frist }}</td>
                     {% if modus == 'vorlage' %}
                     <td><input name="nummer_{{ z.zeile }}" value="{{ z.nummer|default('') if nummern_vorbelegen else '' }}" maxlength="120" aria-label="Interne Nummer für Zeile {{ z.zeile }}"></td>
