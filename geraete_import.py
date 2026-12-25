@@ -15,7 +15,7 @@ SPALTEN = {
 }
 
 
-def lies_geraete_import(datei):
+def lies_geraete_import(datei, *, vorlage=True):
     daten = datei.read(5_000_001)
     if not daten:
         raise ValueError("Die übertragene Datei ist leer. Bitte die XLSX-Datei erneut auswählen.")
@@ -42,6 +42,8 @@ def lies_geraete_import(datei):
                 raise ValueError("Die Datei darf höchstens 2.000 Datenzeilen enthalten.")
             werte = {}
             for i, feld in spalten.items():
+                if feld == "anzahl" and not vorlage:
+                    continue
                 zelle = zellen[i]
                 if zelle.data_type in ("f", "e"):
                     raise ValueError(f"Zeile {nr}: Bitte feste Werte statt Formeln oder Excel-Fehlern verwenden.")
@@ -52,10 +54,13 @@ def lies_geraete_import(datei):
                 raise ValueError(f"Zeile {nr}: Der Gerätename fehlt.")
             if any(len(wert) > 12000 for wert in werte.values()):
                 raise ValueError(f"Zeile {nr}: Ein Feld ist zu lang.")
-            anzahl = werte.get("anzahl") or "1"
-            if not anzahl.isascii() or not anzahl.isdecimal() or len(anzahl) > 7 or int(anzahl) < 1:
-                raise ValueError(f"Zeile {nr}: Die Anzahl muss eine positive ganze Zahl sein.")
-            ergebnis.append(dict(werte, zeile=nr, anzahl=int(anzahl)))
+            if vorlage:
+                anzahl = werte.get("anzahl") or "1"
+                treffer = re.fullmatch(r"([0-9]{1,7})(?:[.,]0{1,2})?", anzahl)
+                if not treffer or int(treffer[1]) < 1:
+                    raise ValueError(f"Zeile {nr}: Die Anzahl muss eine positive ganze Zahl sein.")
+                werte["anzahl"] = int(treffer[1])
+            ergebnis.append(dict(werte, zeile=nr))
         if not ergebnis:
             raise ValueError("Die Excel-Datei enthält keine Geräte.")
         return ergebnis
