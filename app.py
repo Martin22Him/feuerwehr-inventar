@@ -44,6 +44,7 @@ from geraete_import import (
     baue_excel_vorlage, geraete_merkmale, lies_geraete_import, normalisiere_geraete_id, pruefregeln,
 )
 from pruefintervalle import iso_pruefdatum, naechste_faelligkeit, regelintervall, validiere_monate
+from excel_pruefpunkte import EXTERNE_PRUEFUNG, excel_pruefpunkte
 
 app = Flask(__name__)
 
@@ -407,6 +408,28 @@ def initialisiere_datenbank():
         db_execute(cursor, "PRAGMA table_info(geraete)")
         if not any(row["name"] == "verfallsdatum" for row in cursor.fetchall()):
             db_execute(cursor, "ALTER TABLE geraete ADD COLUMN verfallsdatum TEXT")
+
+    schema_id_typ = "SERIAL PRIMARY KEY" if USING_POSTGRES else "INTEGER PRIMARY KEY"
+    db_execute(cursor, f"""
+        CREATE TABLE IF NOT EXISTS pruefschemata (
+            id {schema_id_typ}, name TEXT NOT NULL, kategorie TEXT NOT NULL,
+            beschreibung TEXT, aktiv INTEGER NOT NULL DEFAULT 1,
+            erstellt_am TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db_execute(cursor, f"""
+        CREATE TABLE IF NOT EXISTS pruefpunkte (
+            id {schema_id_typ}, schema_id INTEGER NOT NULL REFERENCES pruefschemata(id) ON DELETE CASCADE,
+            sortierung INTEGER NOT NULL DEFAULT 0, pruefpunkt TEXT NOT NULL,
+            hinweis TEXT, pflichtfeld INTEGER NOT NULL DEFAULT 1
+        )
+    """)
+    if USING_POSTGRES:
+        db_execute(cursor, "ALTER TABLE pruefschemata ADD COLUMN IF NOT EXISTS excel_wehr_id INTEGER")
+    else:
+        db_execute(cursor, "PRAGMA table_info(pruefschemata)")
+        if not any(row["name"] == "excel_wehr_id" for row in cursor.fetchall()):
+            db_execute(cursor, "ALTER TABLE pruefschemata ADD COLUMN excel_wehr_id INTEGER")
 
     for spalte, typ in (("intervall_monate", "INTEGER"), ("letzte_pruefung", "TEXT")):
         if USING_POSTGRES:
@@ -1223,6 +1246,61 @@ def benutzer_passwort(id):
 
 
 
+def lade_import_schema_katalog(cursor, wehr_id):
+    """Index für wortgleiche Prüfpunkte in bestehenden und importierten Schemata."""
+    db_execute(cursor, """
+        SELECT s.id, s.name, s.kategorie, s.beschreibung, p.pruefpunkt
+        FROM pruefschemata s
+        JOIN pruefpunkte p ON p.schema_id = s.id
+        WHERE s.aktiv = 1 AND (s.excel_wehr_id IS NULL OR s.excel_wehr_id = ?)
+        ORDER BY s.id, p.sortierung, p.id
+    """, (wehr_id,))
+    schemata = {}
+    for zeile in cursor.fetchall():
+        schema = schemata.setdefault(zeile["id"], (dict(zeile), []))
+        schema[1].append(zeile["pruefpunkt"])
+    katalog = {}
+    for schema, punkte in schemata.values():
+        katalog.setdefault((schema["kategorie"], tuple(punkte)), schema)
+    return katalog
+
+
+def sichere_import_schema(cursor, katalog, wehr_id, kategorie, name, punkte):
+    if not punkte:
+        return None
+    kategorie = kategorie or ""
+    schluessel = (kategorie, punkte)
+    if schluessel not in katalog:
+        titel = f"Externer Prüfnachweis – {kategorie or 'Geräte'}" if punkte == (EXTERNE_PRUEFUNG,) else f"{name} – Prüfplanung"
+        beschreibung = "Aus den Prüfpunkten der Geräte-Prüfplanung übernommen."
+        db_execute(cursor, """
+            INSERT INTO pruefschemata (name, kategorie, beschreibung, aktiv, excel_wehr_id)
+            VALUES (?, ?, ?, 1, ?) RETURNING id
+        """, (titel, kategorie, beschreibung, wehr_id))
+        schema_id = cursor.fetchone()["id"]
+        params = [(schema_id, nr, punkt) for nr, punkt in enumerate(punkte, 1)]
+        sql = "INSERT INTO pruefpunkte (schema_id, sortierung, pruefpunkt, pflichtfeld) VALUES (?, ?, ?, 1)"
+        cursor.executemany(sql.replace("?", "%s") if USING_POSTGRES else sql, params)
+        katalog[schluessel] = dict(id=schema_id, name=titel, kategorie=kategorie, beschreibung=beschreibung)
+    return katalog[schluessel]
+
+
+def wehr_fuer_pruefschema():
+    return None if current_user.role == "admin" else current_user.wehr_id
+
+
+def pruefschema_zugriff(cursor, schema_id):
+    db_execute(cursor, "SELECT excel_wehr_id FROM pruefschemata WHERE id = ?", (schema_id,))
+    zeile = cursor.fetchone()
+    if not zeile:
+        cursor.connection.close()
+        abort(404)
+    if zeile["excel_wehr_id"] is not None and current_user.role != "admin":
+        if str(zeile["excel_wehr_id"]) != str(current_user.wehr_id):
+            cursor.connection.close()
+            abort(403)
+
+
 @app.route("/pruefschemata")
 @login_required
 @geraetewart_required
@@ -1233,8 +1311,9 @@ def pruefschemata_liste():
     db_execute(cursor, """
         SELECT id, name, kategorie, beschreibung, aktiv, erstellt_am
         FROM pruefschemata
+        WHERE excel_wehr_id IS NULL OR excel_wehr_id = ? OR ? = 'admin'
         ORDER BY kategorie ASC, name ASC
-    """)
+    """, (wehr_fuer_pruefschema(), current_user.role))
     schemata = cursor.fetchall()
     verbindung.close()
 
@@ -1281,6 +1360,7 @@ def pruefschema_neu():
 def pruefschema_detail(id):
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
+    pruefschema_zugriff(cursor, id)
 
     db_execute(cursor, """
         SELECT id, name, kategorie, beschreibung, aktiv, erstellt_am
@@ -1316,6 +1396,7 @@ def pruefschema_detail(id):
 def pruefschema_bearbeiten(id):
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
+    pruefschema_zugriff(cursor, id)
 
     if request.method == "POST":
         name = request.form.get("name", "").strip()
@@ -1376,6 +1457,7 @@ def pruefpunkt_neu(schema_id):
 
         verbindung = hole_db_verbindung()
         cursor = verbindung.cursor()
+        pruefschema_zugriff(cursor, schema_id)
 
         db_execute(cursor, """
             INSERT INTO pruefpunkte (schema_id, sortierung, pruefpunkt, hinweis, pflichtfeld)
@@ -1388,6 +1470,11 @@ def pruefpunkt_neu(schema_id):
         flash("Prüfpunkt wurde angelegt.", "success")
         return redirect(url_for("pruefschema_detail", id=schema_id))
 
+    verbindung = hole_db_verbindung()
+    try:
+        pruefschema_zugriff(verbindung.cursor(), schema_id)
+    finally:
+        verbindung.close()
     return render_template("pruefpunkt_neu.html", schema_id=schema_id)
 
 
@@ -1397,6 +1484,12 @@ def pruefpunkt_neu(schema_id):
 def pruefpunkt_bearbeiten(id):
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
+    db_execute(cursor, "SELECT schema_id FROM pruefpunkte WHERE id = ?", (id,))
+    zuordnung = cursor.fetchone()
+    if not zuordnung:
+        verbindung.close()
+        abort(404)
+    pruefschema_zugriff(cursor, zuordnung["schema_id"])
 
     if request.method == "POST":
         sortierung = request.form.get("sortierung", "0")
@@ -1684,7 +1777,7 @@ def geraete_excel():
             return render_template("geraete_excel.html", wehr=wehr)
         db_execute(cur, "SELECT id, name, schluessel, typ FROM fahrzeuge WHERE wehr_id = ? AND aktiv = 1 ORDER BY name, id", (wehr_id,))
         fahrzeuge = [dict(r) for r in cur.fetchall()]
-        db_execute(cur, """SELECT id, name, fahrzeug, fachnummer, interne_nummer, barcode, aktiv, verfallsdatum
+        db_execute(cur, """SELECT id, name, kategorie, fahrzeug, fachnummer, interne_nummer, barcode, aktiv, verfallsdatum
                            FROM geraete WHERE wehr_id = ? ORDER BY id""", (wehr_id,))
         bestand = [dict(r) for r in cur.fetchall()]
         jetzt = int(time())
@@ -1755,6 +1848,7 @@ def geraete_excel():
         auswahl = [z for z in zeilen if str(z["zeile"]) in gewaehlt]
         if not auswahl or len(auswahl) != len(gewaehlt) or any(z["fehler"] for z in auswahl):
             raise ValueError("Bitte gültige Gerätezeilen zur Übernahme auswählen.")
+        schema_katalog = lade_import_schema_katalog(cur, wehr_id) if mode != "verfall" else {}
         if mode in ("update", "verfall"):
             for z in auswahl:
                 geraet_id = aktive_geraete[z["ziel_id"]]["id"]
@@ -1763,8 +1857,12 @@ def geraete_excel():
                                (z["verfallsdatum"], geraet_id, wehr_id))
                 if mode == "update" and (not z.get("verfallsdatum") or z["regelvorschau"]):
                     speichere_geraete_pruefregeln(cur, geraet_id, z["regelvorschau"])
+                    geraet = aktive_geraete[z["ziel_id"]]
+                    for regel in z["regelvorschau"]:
+                        sichere_import_schema(cur, schema_katalog, wehr_id, geraet["kategorie"], geraet["name"],
+                                              excel_pruefpunkte(regel[0], regel[3]))
         else:
-            importiere_geraete_vorlage(cur, wehr_id, auswahl, standorte, fahrzeuge, bestand)
+            importiere_geraete_vorlage(cur, wehr_id, auswahl, standorte, fahrzeuge, bestand, schema_katalog)
         db_execute(cur, "DELETE FROM geraete_excel_vorschauen WHERE token = ?", (token,))
         db.commit()
         flash(f"{len(auswahl)} Gerätezeilen übernommen.", "success")
@@ -1801,7 +1899,7 @@ def speichere_geraete_pruefregeln(cursor, geraet_id, regeln):
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (geraet_id, nr, *regel))
 
 
-def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, bestand):
+def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, bestand, schema_katalog):
     nach_id = {str(f["id"]): f for f in fahrzeuge}
     nach_name = {f["name"].strip().casefold(): f for f in fahrzeuge if f["name"]}
     belegt = {geraete_merkmale(g) for g in bestand}
@@ -1850,7 +1948,11 @@ def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, besta
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                    (wehr_id, fahrzeug["id"], fahrzeug["name"], z["name"], z.get("fach", ""), nummer,
                     barcode, z.get("kategorie", ""), z.get("hersteller", ""), z["anzahl"], z.get("verfallsdatum") or None))
-        speichere_geraete_pruefregeln(cur, cur.fetchone()["id"], pruefregeln(z))
+        regeln = pruefregeln(z)
+        speichere_geraete_pruefregeln(cur, cur.fetchone()["id"], regeln)
+        for regel in regeln:
+            sichere_import_schema(cur, schema_katalog, wehr_id, z.get("kategorie"), z["name"],
+                                  excel_pruefpunkte(regel[0], regel[3]))
 
 
 def lade_geraete_pruefregeln(cursor, geraet_id):
@@ -6371,44 +6473,40 @@ def geraet_pruefung_abschliessen(id):
             cursor.execute("BEGIN IMMEDIATE")
 
     regeln = lade_geraete_pruefregeln(cursor, id)
-    gewaehlte_regel = request.values.get("regel", "")
+    standard_regel = str(regeln[0]["position"]) if len(regeln) == 1 and request.method == "GET" else ""
+    gewaehlte_regel = request.values.get("regel", standard_regel)
+    ausdruecklich_allgemein = gewaehlte_regel == "allgemein"
+    if ausdruecklich_allgemein:
+        gewaehlte_regel = ""
     regel = next((r for r in regeln if str(r["position"]) == gewaehlte_regel), None)
     if gewaehlte_regel and not regel:
         verbindung.close()
         abort(400)
 
-    db_execute(cursor, """
-        SELECT *
-        FROM pruefschemata
-        WHERE kategorie = ?
-          AND aktiv = 1
-        ORDER BY name ASC
-    """, (geraet["kategorie"],))
-    schemata = cursor.fetchall()
-
-    ausgewaehltes_schema_id = request.values.get("schema_id")
-
-    if not ausgewaehltes_schema_id and len(schemata) == 1:
-        ausgewaehltes_schema_id = str(schemata[0]["id"])
-
+    punkte_aus_excel = excel_pruefpunkte(regel["art"], regel["hinweise"]) if regel else ()
+    punkte_stand = json.dumps(punkte_aus_excel, ensure_ascii=False)
+    schemata = []
     schema = None
+    ausgewaehltes_schema_id = None
     pruefpunkte = []
-
-    if ausgewaehltes_schema_id:
+    if punkte_aus_excel:
+        pruefpunkte = [dict(id=f"excel_{nr}", pruefpunkt=punkt, hinweis="", pflichtfeld=1)
+                       for nr, punkt in enumerate(punkte_aus_excel, 1)]
+    else:
         db_execute(cursor, """
-            SELECT *
-            FROM pruefschemata
-            WHERE id = ?
-              AND aktiv = 1
-        """, (ausgewaehltes_schema_id,))
-        schema = cursor.fetchone()
-
+            SELECT * FROM pruefschemata
+            WHERE kategorie = ? AND aktiv = 1 AND excel_wehr_id IS NULL
+            ORDER BY name, id
+        """, (geraet["kategorie"],))
+        schemata = cursor.fetchall()
+        ausgewaehltes_schema_id = request.values.get("schema_id")
+        if not ausgewaehltes_schema_id and len(schemata) == 1:
+            ausgewaehltes_schema_id = str(schemata[0]["id"])
+        schema = next((s for s in schemata if str(s["id"]) == ausgewaehltes_schema_id), None)
         if schema:
             db_execute(cursor, """
-                SELECT *
-                FROM pruefpunkte
-                WHERE schema_id = ?
-                ORDER BY sortierung ASC, id ASC
+                SELECT * FROM pruefpunkte
+                WHERE schema_id = ? ORDER BY sortierung, id
             """, (schema["id"],))
             pruefpunkte = cursor.fetchall()
 
@@ -6418,7 +6516,37 @@ def geraet_pruefung_abschliessen(id):
         pruefstelle = request.form.get("pruefstelle", "")
         bemerkung = request.form.get("bemerkung", "")
         ergebnis = request.form.get("ergebnis", "bestanden")
-        schema_id = request.form.get("schema_id") or None
+        schema_id = schema["id"] if schema else None
+
+        if regeln and not (regel or ausdruecklich_allgemein):
+            verbindung.close()
+            flash("Bitte zuerst die passende Prüfregel auswählen.", "danger")
+            return redirect(url_for("geraet_pruefung_abschliessen", id=id))
+
+        formular_ids = {punkt["id"]: punkt["id"] for punkt in pruefpunkte}
+        if punkte_aus_excel:
+            if request.form.get("punkte_stand") != punkte_stand or any(
+                request.form.get(f"punkt_status_{p['id']}") not in
+                ("bestanden", "nicht_bestanden", "nicht_zutreffend") for p in pruefpunkte
+            ):
+                verbindung.close()
+                flash("Bitte die aktuellen Prüfpunkte laden und bewerten.", "danger")
+                return redirect(url_for("geraet_pruefung_abschliessen", id=id, regel=gewaehlte_regel))
+            if ergebnis == "bestanden" and any(
+                request.form.get(f"punkt_status_{p['id']}") == "nicht_bestanden" for p in pruefpunkte
+            ):
+                verbindung.close()
+                flash("Das Gesamtergebnis muss zu den bewerteten Prüfpunkten passen.", "danger")
+                return redirect(url_for("geraet_pruefung_abschliessen", id=id, regel=gewaehlte_regel))
+            katalog = lade_import_schema_katalog(cursor, geraet["wehr_id"])
+            schema_id = sichere_import_schema(cursor, katalog, geraet["wehr_id"], geraet["kategorie"],
+                                              geraet["name"], punkte_aus_excel)["id"]
+            db_execute(cursor, """
+                SELECT * FROM pruefpunkte WHERE schema_id = ? ORDER BY sortierung, id
+            """, (schema_id,))
+            gespeicherte_punkte = cursor.fetchall()
+            formular_ids = {p["id"]: f"excel_{nr}" for nr, p in enumerate(gespeicherte_punkte, 1)}
+            pruefpunkte = gespeicherte_punkte
 
         if regel:
             datum = iso_pruefdatum(pruefdatum)
@@ -6475,8 +6603,9 @@ def geraet_pruefung_abschliessen(id):
 
         for punkt in pruefpunkte:
             punkt_id = punkt["id"]
-            status = request.form.get(f"punkt_status_{punkt_id}", "nicht_geprueft")
-            punkt_bemerkung = request.form.get(f"punkt_bemerkung_{punkt_id}", "")
+            formular_id = formular_ids[punkt_id]
+            status = request.form.get(f"punkt_status_{formular_id}", "nicht_geprueft")
+            punkt_bemerkung = request.form.get(f"punkt_bemerkung_{formular_id}", "")
 
             db_execute(cursor, """
                 INSERT INTO pruefpunkt_ergebnisse (
@@ -6551,6 +6680,9 @@ def geraet_pruefung_abschliessen(id):
         ausgewaehltes_schema_id=ausgewaehltes_schema_id,
         regeln=regeln,
         aktive_regel=regel,
+        ausdruecklich_allgemein=ausdruecklich_allgemein,
+        punkte_aus_excel=punkte_aus_excel,
+        punkte_stand=punkte_stand,
     )
 
 @app.route("/pruefprotokoll/<int:id>")

@@ -6,6 +6,9 @@
 
 <div class="box">
     <h2>Prüfung abschließen</h2>
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="alert">{{ meldung }}</p>
+    {% endfor %}
 
     <p>
         Gerät: <strong>{{ geraet["name"] }}</strong><br>
@@ -22,7 +25,8 @@
         {% if ausgewaehltes_schema_id %}<input type="hidden" name="schema_id" value="{{ ausgewaehltes_schema_id }}">{% endif %}
         <label for="regel">Prüfregel auswählen</label>
         <select id="regel" name="regel">
-            <option value="">Allgemeine Geräteprüfung</option>
+            <option value="">Bitte auswählen</option>
+            <option value="allgemein" {% if ausdruecklich_allgemein %}selected{% endif %}>Allgemeine Geräteprüfung</option>
             {% for regel in regeln %}
               <option value="{{ regel.position }}" {% if aktive_regel and aktive_regel.position == regel.position %}selected{% endif %}>{{ regel.frist }}</option>
             {% endfor %}
@@ -31,18 +35,29 @@
     </form>
 </div>
 {% endif %}
+{% if aktive_regel or ausdruecklich_allgemein or not regeln %}
 <div class="box">
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {% if aktive_regel %}
         <input type="hidden" name="regel" value="{{ aktive_regel.position }}">
         <input type="hidden" name="regelfrist" value="{{ aktive_regel.frist }}">
+        {% elif ausdruecklich_allgemein %}
+        <input type="hidden" name="regel" value="allgemein">
+        {% endif %}
+        {% if aktive_regel %}
         <p><strong>{{ aktive_regel.frist }}</strong>{% if aktive_regel.pruefstelle %} · {{ aktive_regel.pruefstelle }}{% endif %}</p>
         {% endif %}
 
         <h3>Prüfschema</h3>
 
-        {% if schemata %}
+        {% if punkte_aus_excel %}
+            <input type="hidden" name="punkte_stand" value="{{ punkte_stand }}">
+            <p>Prüfpunkte aus der Geräte-Prüfplanung</p>
+            {% if aktive_regel.hinweise and aktive_regel.art|lower != 'extern' %}
+                <details><summary>Originaltext und Hinweise</summary><p style="white-space: pre-line">{{ aktive_regel.hinweise }}</p></details>
+            {% endif %}
+        {% elif schemata %}
             {% if schemata|length > 1 %}
                 <p>
                     <label>Prüfschema auswählen:</label><br>
@@ -143,6 +158,7 @@
                         <td>{{ punkt["hinweis"] }}</td>
                         <td>
                             <select name="punkt_status_{{ punkt['id'] }}" required>
+                                {% if punkte_aus_excel %}<option value="">Bitte bewerten</option>{% endif %}
                                 <option value="bestanden">Bestanden</option>
                                 <option value="nicht_bestanden">Nicht bestanden</option>
                                 <option value="nicht_zutreffend">Nicht zutreffend</option>
@@ -168,4 +184,5 @@
     </form>
 </div>
 
+{% endif %}
 {% endblock %}
