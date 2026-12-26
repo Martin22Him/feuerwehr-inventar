@@ -20,7 +20,8 @@
         <label><input type="checkbox" name="nummern_vorbelegen" value="1"> Nummern und Barcodes aus einer bereits angepassten Vorlage vorbelegen</label>
         <button type="submit">Vorschau öffnen</button>
     </form>
-    <p>Verwende das Tabellenblatt „Geräte und Prüfplanung“ aus dem Geräteexport. Im Vorlagenmodus kannst du Geräte auswählen und neue Nummern für die Zielwehr vergeben.</p>
+    <p><a class="nav-button" href="{{ url_for('geraete_excel_vorlage') }}">Excel-Importvorlage herunterladen</a></p>
+    <p>Trage für neue Fahrzeuge die Geräte, den Standort und bei Bedarf Prüf- und Verfallsdaten ein. Für mehrere Prüfregeln je Gerät nutze das Blatt „Prüfregeln“. Die Anleitung steht in der Vorlage.</p>
     <a class="nav-button" href="{{ url_for('geraete') }}">Zur Geräteliste</a>
     {% endif %}
 </div>
@@ -38,12 +39,13 @@
         {% for ort in standorte %}
         <p>
             <label for="fahrzeug_{{ loop.index0 }}">{{ ort or 'Ohne Standort' }}</label>
+            {% set treffer = fahrzeuge|selectattr('name', 'equalto', ort)|list %}
             <select id="fahrzeug_{{ loop.index0 }}" name="fahrzeug_{{ loop.index0 }}">
                 <option value="">Bitte zuordnen</option>
                 {% for f in fahrzeuge %}
-                <option value="{{ f.id }}" {% if f.name and f.name|lower == ort|lower %}selected{% endif %}>{{ f.name }} ({{ f.schluessel }})</option>
+                <option value="{{ f.id }}" {% if treffer|length == 1 and f.name == ort %}selected{% endif %}>{{ f.name }} ({{ f.schluessel }})</option>
                 {% endfor %}
-                <option value="neu">Neu anlegen</option>
+                <option value="neu" {% if neue_vorlage and ort and not treffer %}selected{% endif %}>Neu anlegen</option>
             </select>
             <input name="fahrzeugname_{{ loop.index0 }}" value="{{ ort }}" maxlength="120" aria-label="Name des neuen Standorts für {{ ort or 'Geräte ohne Standort' }}">
         </p>
@@ -57,12 +59,21 @@
                 {% for z in zeilen %}
                 <tr>
                     <td><input type="checkbox" name="zeile" value="{{ z.zeile }}" aria-label="Zeile {{ z.zeile }} übernehmen"
-                        {% if z.fehler %}disabled{% elif modus == 'update' and z.frist and not z.name_abweichend %}checked{% endif %}></td>
+                        {% if z.fehler %}disabled{% elif (modus == 'update' and (z.regelvorschau or z.verfallsdatum) and not z.name_abweichend) or (modus == 'vorlage' and neue_vorlage and not z.hinweis) %}checked{% endif %}></td>
                     <td>{{ z.zeile }}</td><td>{{ z.name }}{% if modus == 'update' and z.ziel_id %}<br><small>ID {{ z.ziel_id }}</small>{% endif %}{% if modus == 'vorlage' and z.anzahl > 1 %} ({{ z.anzahl }}){% endif %}</td>
-                    <td>{{ z.standort }} {{ z.fach }}</td><td>{{ z.art }} {{ z.frist }}</td>
+                    <td>{{ z.standort }} {{ z.fach }}</td><td>
+                        {% for regel in z.regelvorschau %}
+                            <div>{{ regel[0] }} {{ regel[2] }}{% if regel[1] %} · {{ regel[1] }}{% endif %}
+                            {% if regel|length == 6 %}
+                                {% if regel[4] %} · alle {{ regel[4] }} Monate{% endif %}
+                                {% if regel[5] %} · zuletzt bestanden am {{ regel[5] }}{% endif %}
+                            {% endif %}</div>
+                        {% endfor %}
+                        {% if z.verfallsdatum %}<div>Verfallsdatum {{ z.verfallsdatum }}</div>{% endif %}
+                    </td>
                     {% if modus == 'vorlage' %}
-                    <td><input name="nummer_{{ z.zeile }}" value="{{ z.nummer|default('') if nummern_vorbelegen else '' }}" maxlength="120" aria-label="Interne Nummer für Zeile {{ z.zeile }}"></td>
-                    <td><input name="barcode_{{ z.zeile }}" value="{{ z.barcode|default('') if nummern_vorbelegen else '' }}" maxlength="120" aria-label="Barcode für Zeile {{ z.zeile }}"></td>
+                    <td><input name="nummer_{{ z.zeile }}" value="{{ z.nummer|default('') if nummern_vorbelegen or neue_vorlage else '' }}" maxlength="120" aria-label="Interne Nummer für Zeile {{ z.zeile }}"></td>
+                    <td><input name="barcode_{{ z.zeile }}" value="{{ z.barcode|default('') if nummern_vorbelegen or neue_vorlage else '' }}" maxlength="120" aria-label="Barcode für Zeile {{ z.zeile }}"></td>
                     {% endif %}
                     <td>{{ z.fehler or z.hinweis or '' }}</td>
                 </tr>

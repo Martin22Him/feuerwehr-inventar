@@ -40,7 +40,9 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
 
 import requests
-from geraete_import import geraete_merkmale, lies_geraete_import, normalisiere_geraete_id, pruefregeln
+from geraete_import import (
+    baue_excel_vorlage, geraete_merkmale, lies_geraete_import, normalisiere_geraete_id, pruefregeln,
+)
 from pruefintervalle import iso_pruefdatum, naechste_faelligkeit, regelintervall, validiere_monate
 
 app = Flask(__name__)
@@ -1644,6 +1646,14 @@ def geraete(lager=False, atemschutz=False):
         kategorien=alle_kategorien
     )
 
+@app.route("/geraete/excel/vorlage")
+@geraetewart_required
+def geraete_excel_vorlage():
+    return send_file(baue_excel_vorlage(),
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                     as_attachment=True, download_name="Geraete-Importvorlage.xlsx")
+
+
 @app.route("/geraete/excel", methods=["GET", "POST"])
 @geraetewart_required
 def geraete_excel():
@@ -1666,7 +1676,7 @@ def geraete_excel():
             return render_template("geraete_excel.html", wehr=wehr)
         db_execute(cur, "SELECT id, name, schluessel, typ FROM fahrzeuge WHERE wehr_id = ? AND aktiv = 1 ORDER BY name, id", (wehr_id,))
         fahrzeuge = [dict(r) for r in cur.fetchall()]
-        db_execute(cur, """SELECT id, name, fahrzeug, fachnummer, interne_nummer, barcode, aktiv
+        db_execute(cur, """SELECT id, name, fahrzeug, fachnummer, interne_nummer, barcode, aktiv, ablaufdatum
                            FROM geraete WHERE wehr_id = ? ORDER BY id""", (wehr_id,))
         bestand = [dict(r) for r in cur.fetchall()]
         jetzt = int(time())
@@ -1700,6 +1710,7 @@ def geraete_excel():
             ziel = aktive_geraete.get(z["ziel_id"])
             z["name_abweichend"] = False
             z["hinweis"] = ""
+            z["regelvorschau"] = pruefregeln(z)
             if mode == "vorlage":
                 z["fehler"] = ""
                 z["hinweis"] = "Ähnlicher Gerätename bereits vorhanden." if z["name"].casefold() in vorhandene_namen else ""
@@ -1727,7 +1738,8 @@ def geraete_excel():
             db.commit()
             return render_template("geraete_excel.html", wehr=wehr, zeilen=zeilen, modus=mode,
                                    token=token, standorte=standorte, fahrzeuge=fahrzeuge,
-                                   nummern_vorbelegen=request.form.get("nummern_vorbelegen") == "1")
+                                   nummern_vorbelegen=request.form.get("nummern_vorbelegen") == "1",
+                                   neue_vorlage=any("import_schluessel" in z for z in zeilen))
 
         gewaehlt = set(request.form.getlist("zeile"))
         auswahl = [z for z in zeilen if str(z["zeile"]) in gewaehlt]
@@ -1735,7 +1747,12 @@ def geraete_excel():
             raise ValueError("Bitte gültige Gerätezeilen zur Übernahme auswählen.")
         if mode == "update":
             for z in auswahl:
-                speichere_geraete_pruefregeln(cur, aktive_geraete[z["ziel_id"]]["id"], pruefregeln(z))
+                geraet_id = aktive_geraete[z["ziel_id"]]["id"]
+                if z.get("verfallsdatum"):
+                    db_execute(cur, "UPDATE geraete SET ablaufdatum = ? WHERE id = ? AND wehr_id = ?",
+                               (z["verfallsdatum"], geraet_id, wehr_id))
+                if not z.get("verfallsdatum") or z["regelvorschau"]:
+                    speichere_geraete_pruefregeln(cur, geraet_id, z["regelvorschau"])
         else:
             importiere_geraete_vorlage(cur, wehr_id, auswahl, standorte, fahrzeuge, bestand)
         db_execute(cur, "DELETE FROM geraete_excel_vorschauen WHERE token = ?", (token,))
@@ -1757,7 +1774,7 @@ def geraete_excel():
 
 def speichere_geraete_pruefregeln(cursor, geraet_id, regeln):
     bisher = {}
-    if any(len(regel) == 4 for regel in regeln):
+    if regeln:
         db_execute(cursor, """SELECT art, pruefstelle, frist, intervall_monate, letzte_pruefung
                               FROM geraete_pruefregeln WHERE geraet_id = ? ORDER BY position""", (geraet_id,))
         for zeile in cursor.fetchall():
@@ -1765,9 +1782,10 @@ def speichere_geraete_pruefregeln(cursor, geraet_id, regeln):
             bisher.setdefault(schluessel, []).append((zeile["intervall_monate"], zeile["letzte_pruefung"]))
     db_execute(cursor, "DELETE FROM geraete_pruefregeln WHERE geraet_id = ?", (geraet_id,))
     for nr, regel in enumerate(regeln, 1):
-        if len(regel) == 4:
-            alte_werte = bisher.get(regel[:3])
-            regel = (*regel, *(alte_werte.pop(0) if alte_werte else (None, None)))
+        alte_werte = bisher.get(tuple(regel[:3]))
+        alt = alte_werte.pop(0) if alte_werte else (None, None)
+        eingaben = regel[4:] if len(regel) == 6 else (None, None)
+        regel = (*regel[:4], *(neu if neu is not None else vorher for neu, vorher in zip(eingaben, alt)))
         db_execute(cursor, """INSERT INTO geraete_pruefregeln
                             (geraet_id, position, art, pruefstelle, frist, hinweise, intervall_monate, letzte_pruefung)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?)""", (geraet_id, nr, *regel))
@@ -1818,10 +1836,10 @@ def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, besta
         neu.append((z, fahrzeug, nummer, barcode))
     for z, fahrzeug, nummer, barcode in neu:
         db_execute(cur, """INSERT INTO geraete (wehr_id, fahrzeug_id, fahrzeug, name, fachnummer,
-                            interne_nummer, barcode, kategorie, hersteller, anzahl)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                            interne_nummer, barcode, kategorie, hersteller, anzahl, ablaufdatum)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                    (wehr_id, fahrzeug["id"], fahrzeug["name"], z["name"], z.get("fach", ""), nummer,
-                    barcode, z.get("kategorie", ""), z.get("hersteller", ""), z["anzahl"]))
+                    barcode, z.get("kategorie", ""), z.get("hersteller", ""), z["anzahl"], z.get("verfallsdatum") or None))
         speichere_geraete_pruefregeln(cur, cur.fetchone()["id"], pruefregeln(z))
 
 
