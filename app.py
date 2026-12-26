@@ -401,6 +401,13 @@ def initialisiere_datenbank():
         )
     """)
 
+    if USING_POSTGRES:
+        db_execute(cursor, "ALTER TABLE geraete ADD COLUMN IF NOT EXISTS verfallsdatum TEXT")
+    else:
+        db_execute(cursor, "PRAGMA table_info(geraete)")
+        if not any(row["name"] == "verfallsdatum" for row in cursor.fetchall()):
+            db_execute(cursor, "ALTER TABLE geraete ADD COLUMN verfallsdatum TEXT")
+
     for spalte, typ in (("intervall_monate", "INTEGER"), ("letzte_pruefung", "TEXT")):
         if USING_POSTGRES:
             db_execute(cursor, f"ALTER TABLE geraete_pruefregeln ADD COLUMN IF NOT EXISTS {spalte} {typ}")
@@ -1527,6 +1534,7 @@ def exportiere_geraete_excel(daten):
         ("Anzahl", "anzahl", 10),
         ("Letzte Prüfung", "pruefdatum", 18),
         ("Ablaufdatum", "ablaufdatum", 17),
+        ("Verfallsdatum", "verfallsdatum", 17),
         ("Prüfstatus", "pruefstatus", 18),
         ("Bisherige Prüfstelle", "pruefstelle", 24),
         ("Prüfart (intern / extern)", None, 25),
@@ -1676,7 +1684,7 @@ def geraete_excel():
             return render_template("geraete_excel.html", wehr=wehr)
         db_execute(cur, "SELECT id, name, schluessel, typ FROM fahrzeuge WHERE wehr_id = ? AND aktiv = 1 ORDER BY name, id", (wehr_id,))
         fahrzeuge = [dict(r) for r in cur.fetchall()]
-        db_execute(cur, """SELECT id, name, fahrzeug, fachnummer, interne_nummer, barcode, aktiv, ablaufdatum
+        db_execute(cur, """SELECT id, name, fahrzeug, fachnummer, interne_nummer, barcode, aktiv, verfallsdatum
                            FROM geraete WHERE wehr_id = ? ORDER BY id""", (wehr_id,))
         bestand = [dict(r) for r in cur.fetchall()]
         jetzt = int(time())
@@ -1696,7 +1704,7 @@ def geraete_excel():
         else:
             mode = request.form.get("modus")
             datei = request.files.get("datei")
-            if mode not in ("update", "vorlage"):
+            if mode not in ("update", "vorlage", "verfall"):
                 raise ValueError("Bitte einen Importmodus auswählen.")
             if datei is None:
                 raise ValueError("Es wurde keine Datei übertragen. Bitte die XLSX-Datei erneut auswählen.")
@@ -1723,6 +1731,8 @@ def geraete_excel():
                 z["fehler"] = "Geräte-ID gehört keinem aktiven Gerät dieser Wehr."
             elif z.get("wehr", "").casefold() != wehr["name"].casefold():
                 z["fehler"] = "Die Wehr in der Excel stimmt nicht mit der Zielwehr überein."
+            elif mode == "verfall" and not z.get("verfallsdatum"):
+                z["fehler"] = "Kein Verfallsdatum in der Excel eingetragen."
             else:
                 z["fehler"] = ""
                 bestandsname = ziel["name"] or ""
@@ -1745,13 +1755,13 @@ def geraete_excel():
         auswahl = [z for z in zeilen if str(z["zeile"]) in gewaehlt]
         if not auswahl or len(auswahl) != len(gewaehlt) or any(z["fehler"] for z in auswahl):
             raise ValueError("Bitte gültige Gerätezeilen zur Übernahme auswählen.")
-        if mode == "update":
+        if mode in ("update", "verfall"):
             for z in auswahl:
                 geraet_id = aktive_geraete[z["ziel_id"]]["id"]
                 if z.get("verfallsdatum"):
-                    db_execute(cur, "UPDATE geraete SET ablaufdatum = ? WHERE id = ? AND wehr_id = ?",
+                    db_execute(cur, "UPDATE geraete SET verfallsdatum = ? WHERE id = ? AND wehr_id = ?",
                                (z["verfallsdatum"], geraet_id, wehr_id))
-                if not z.get("verfallsdatum") or z["regelvorschau"]:
+                if mode == "update" and (not z.get("verfallsdatum") or z["regelvorschau"]):
                     speichere_geraete_pruefregeln(cur, geraet_id, z["regelvorschau"])
         else:
             importiere_geraete_vorlage(cur, wehr_id, auswahl, standorte, fahrzeuge, bestand)
@@ -1836,7 +1846,7 @@ def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, besta
         neu.append((z, fahrzeug, nummer, barcode))
     for z, fahrzeug, nummer, barcode in neu:
         db_execute(cur, """INSERT INTO geraete (wehr_id, fahrzeug_id, fahrzeug, name, fachnummer,
-                            interne_nummer, barcode, kategorie, hersteller, anzahl, ablaufdatum)
+                            interne_nummer, barcode, kategorie, hersteller, anzahl, verfallsdatum)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                    (wehr_id, fahrzeug["id"], fahrzeug["name"], z["name"], z.get("fach", ""), nummer,
                     barcode, z.get("kategorie", ""), z.get("hersteller", ""), z["anzahl"], z.get("verfallsdatum") or None))
@@ -1846,7 +1856,8 @@ def importiere_geraete_vorlage(cur, wehr_id, zeilen, standorte, fahrzeuge, besta
 def lade_geraete_pruefregeln(cursor, geraet_id):
     db_execute(cursor, """SELECT position, art, pruefstelle, frist, hinweise, intervall_monate, letzte_pruefung
                           FROM geraete_pruefregeln WHERE geraet_id = ? ORDER BY position""", (geraet_id,))
-    return [dict(row, monate=regelintervall(row), faelligkeit=naechste_faelligkeit(row)) for row in cursor.fetchall()]
+    return [dict(row, monate=regelintervall(row), faelligkeit=naechste_faelligkeit(row),
+                 zuletzt=iso_pruefdatum(row["letzte_pruefung"])) for row in cursor.fetchall()]
 
 
 @app.route("/geraet/<int:id>/pruefplanung", methods=["GET", "POST"])
@@ -2014,11 +2025,26 @@ def prueftermine():
             df["barcode"].astype(str).str.lower().str.contains(suchtext, na=False)
         ]
 
-    bestand = {int(row["id"]): row for row in df.to_dict(orient="records")}
-    faellige_regeln = []
-    ohne_pruefdatum = []
+    bestand = {
+        int(r["id"]): r for r in df.to_dict(orient="records")
+        if str(r["aktiv"]).lower() in ("true", "t", "1")
+    }
     heute = date.today()
-    if bestand:
+    demnaechst = heute + timedelta(days=30)
+
+    def terminstatus(datum, verfall=False):
+        if datum < heute:
+            return ("Abgelaufen" if verfall else "Überfällig", "rot")
+        if datum <= demnaechst:
+            return ("Läuft bald ab" if verfall else "Demnächst", "gelb")
+        return ("Gültig" if verfall else "Geplant", "normal")
+
+    ansicht = request.args.get("ansicht", "pruefungen")
+    if ansicht not in ("pruefungen", "verfall", "bisherige"):
+        ansicht = "pruefungen"
+    faellige_regeln, ohne_pruefdatum, nach_anlass = [], [], []
+    verfallsdaten, bisherige_daten = [], []
+    if ansicht == "pruefungen" and bestand:
         verbindung = hole_db_verbindung()
         try:
             cursor = verbindung.cursor()
@@ -2028,36 +2054,37 @@ def prueftermine():
             """ + wehr_filter, params)
             for regel in cursor.fetchall():
                 geraet = bestand.get(regel["geraet_id"])
-                if not geraet or str(geraet["aktiv"]).lower() not in ("true", "t", "1") or not regelintervall(regel):
+                if not geraet:
                     continue
                 faellig = naechste_faelligkeit(regel)
-                zeile = dict(regel, geraet=geraet, faelligkeit=faellig)
+                zeile = dict(regel, geraet=geraet, faelligkeit=faellig, monate=regelintervall(regel))
                 if faellig:
-                    zeile["statusfarbe"] = (
-                        "rot" if faellig < heute else "gelb" if faellig <= heute + timedelta(days=30) else "normal"
-                    )
+                    zeile["terminstatus"], zeile["statusfarbe"] = terminstatus(faellig)
                     faellige_regeln.append(zeile)
-                else:
+                elif zeile["monate"]:
                     ohne_pruefdatum.append(zeile)
+                else:
+                    nach_anlass.append(zeile)
         finally:
             verbindung.close()
-    faellige_regeln.sort(key=lambda r: (r["faelligkeit"], r["geraet"]["id"], r["position"]))
-    ohne_pruefdatum.sort(key=lambda r: (r["geraet"]["name"] or "", r["geraet"]["id"], r["position"]))
+        faellige_regeln.sort(key=lambda r: (r["faelligkeit"], r["geraet"]["id"], r["position"]))
+        for gruppe in (ohne_pruefdatum, nach_anlass):
+            gruppe.sort(key=lambda r: (r["geraet"]["name"] or "", r["geraet"]["id"], r["position"]))
 
-    df["ablaufdatum_sort"] = pd.to_datetime(df["ablaufdatum"], errors="coerce")
-    df = df[df["ablaufdatum_sort"].notna()].sort_values("ablaufdatum_sort")
-    heute_timestamp = pd.Timestamp(heute)
-    daten = df.to_dict(orient="records")
-    for item in daten:
-        item["statusfarbe"] = (
-            "blau" if item["pruefstatus"] == "in Prüfung"
-            else "rot" if item["ablaufdatum_sort"] < heute_timestamp
-            else "gelb" if item["ablaufdatum_sort"] <= heute_timestamp + pd.Timedelta(days=30)
-            else "normal"
-        )
+    for geraet in bestand.values():
+        verfall = iso_pruefdatum(geraet["verfallsdatum"])
+        if ansicht == "verfall" and verfall:
+            status, farbe = terminstatus(verfall, verfall=True)
+            verfallsdaten.append(dict(geraet, datum=verfall, terminstatus=status, statusfarbe=farbe))
+        if ansicht == "bisherige" and (geraet["pruefdatum"] or geraet["ablaufdatum"]):
+            bisherige_daten.append(geraet)
+    verfallsdaten.sort(key=lambda r: (r["datum"], r["id"]))
+    bisherige_daten.sort(key=lambda r: (r["name"] or "", r["id"]))
+
     return render_template(
-        "prueftermine.html",
-        daten=daten, faellige_regeln=faellige_regeln, ohne_pruefdatum=ohne_pruefdatum,
+        "prueftermine.html", ansicht=ansicht, faellige_regeln=faellige_regeln,
+        ohne_pruefdatum=ohne_pruefdatum, nach_anlass=nach_anlass,
+        verfallsdaten=verfallsdaten, bisherige_daten=bisherige_daten,
         fahrzeug=fahrzeug, kategorie=kategorie, suche=suche,
         fahrzeuge=alle_fahrzeuge, kategorien=alle_kategorien,
     )
@@ -5521,6 +5548,10 @@ def geraet_neu():
         fachnummer = request.form.get("fachnummer", "")
         pruefdatum = request.form.get("pruefdatum", "")
         ablaufdatum = request.form.get("ablaufdatum", "")
+        verfallsdatum = request.form.get("verfallsdatum", "").strip()
+        if verfallsdatum and not iso_pruefdatum(verfallsdatum):
+            flash("Bitte ein gültiges Verfallsdatum eingeben.", "danger")
+            return redirect(url_for("geraet_neu"))
         anzahl = request.form.get("anzahl", "1")
         bemerkung = request.form.get("bemerkung", "")
         hersteller = request.form.get("hersteller", "")
@@ -5569,6 +5600,7 @@ def geraet_neu():
                 fachnummer,
                 pruefdatum,
                 ablaufdatum,
+                verfallsdatum,
                 anzahl,
                 bemerkung,
                 hersteller,
@@ -5576,7 +5608,7 @@ def geraet_neu():
                 wehr_id,
                 fahrzeug_id
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             interne_nummer,
             name,
@@ -5585,6 +5617,7 @@ def geraet_neu():
             fachnummer,
             pruefdatum,
             ablaufdatum,
+            verfallsdatum or None,
             anzahl,
             bemerkung,
             hersteller,
@@ -5675,8 +5708,13 @@ def geraet_bearbeiten(id):
         kategorie = request.form.get("kategorie", "")
         fahrzeug = request.form.get("fahrzeug", "")
         fachnummer = request.form.get("fachnummer", "")
-        pruefdatum = request.form.get("pruefdatum", "")
-        ablaufdatum = request.form.get("ablaufdatum", "")
+        pruefdatum = request.form.get("pruefdatum", geraet["pruefdatum"])
+        ablaufdatum = request.form.get("ablaufdatum", geraet["ablaufdatum"])
+        verfallsdatum = request.form.get("verfallsdatum", geraet["verfallsdatum"] or "").strip()
+        if verfallsdatum and not iso_pruefdatum(verfallsdatum):
+            verbindung.close()
+            flash("Bitte ein gültiges Verfallsdatum eingeben.", "danger")
+            return redirect(url_for("geraet_bearbeiten", id=id))
         anzahl = request.form.get("anzahl", "1")
         bemerkung = request.form.get("bemerkung", "")
         hersteller = request.form.get("hersteller", "")
@@ -5719,6 +5757,7 @@ def geraet_bearbeiten(id):
                 fachnummer = ?,
                 pruefdatum = ?,
                 ablaufdatum = ?,
+                verfallsdatum = ?,
                 anzahl = ?,
                 bemerkung = ?,
                 hersteller = ?,
@@ -5733,6 +5772,7 @@ def geraet_bearbeiten(id):
             fachnummer,
             pruefdatum,
             ablaufdatum,
+            verfallsdatum or None,
             anzahl,
             bemerkung,
             hersteller,
@@ -6230,6 +6270,7 @@ def geraet_detail(id):
     return render_template(
         "geraet_detail.html",
         pruefregeln=pruefregeln_geraet,
+        verfallsdatum=iso_pruefdatum(geraet["verfallsdatum"]),
         geraet=geraet,
         historie=historie,
         protokolle=protokolle,

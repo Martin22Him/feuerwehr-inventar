@@ -4,25 +4,9 @@
 
 {% block content %}
 
+<link rel="stylesheet" href="{{ url_for('static', filename='pruefansicht.css') }}">
 <div class="box">
-    <h2>Gerätedetails</h2>
-    {% if pruefregeln or geraete_bearbeiten %}
-    <h3>Prüfplanung</h3>
-    {% if pruefregeln %}
-    <ul>
-        {% for regel in pruefregeln %}
-        <li><strong>{{ regel.frist }}</strong>{% if regel.art %} · {{ regel.art }}{% endif %}{% if regel.pruefstelle %} · {{ regel.pruefstelle }}{% endif %}
-            {% if regel.faelligkeit %} · fällig am {{ regel.faelligkeit.strftime('%d.%m.%Y') }}
-            {% elif regel.monate %} · letztes Prüfdatum fehlt{% endif %}
-        </li>
-        {% endfor %}
-    </ul>
-    {% endif %}
-    {% if geraete_bearbeiten %}
-    <a class="nav-button" href="{{ url_for('geraet_pruefplanung', id=geraet.id) }}">Prüfplanung bearbeiten</a>
-    {% endif %}
-    {% endif %}
-
+    <h2>{{ geraet.name }}</h2>
 
     {% if not geraet["aktiv"] %}
     <div style="
@@ -57,8 +41,49 @@
     </p>
 </div>
 
+<section class="box geraet-pruefregeln">
+    <h3>Prüfplanung</h3>
+    {% if pruefregeln %}
+    <div class="table-wrapper">
+        <table class="inventar-tabelle">
+            <thead><tr><th>Prüfregel</th><th>Prüfstelle</th><th>Zuletzt bestanden</th><th>Nächste Prüfung</th>
+                {% if geraete_bearbeiten and geraet.aktiv %}<th>Aktion</th>{% endif %}</tr></thead>
+            <tbody>
+            {% for regel in pruefregeln %}
+            <tr>
+                <td><strong>{{ regel.frist }}</strong>{% if regel.art %}<small class="pruef-sekundaer">{{ regel.art }}</small>{% endif %}</td>
+                <td>{{ regel.pruefstelle or '—' }}</td>
+                <td>{{ regel.zuletzt.strftime('%d.%m.%Y') if regel.zuletzt else '—' }}</td>
+                <td>
+                    {% if regel.faelligkeit %}<time datetime="{{ regel.faelligkeit.isoformat() }}">{{ regel.faelligkeit.strftime('%d.%m.%Y') }}</time>
+                    {% elif regel.monate %}Letztes Prüfdatum fehlt
+                    {% else %}Ohne Kalendertermin{% endif %}
+                </td>
+                {% if geraete_bearbeiten and geraet.aktiv %}
+                <td><a href="{{ url_for('geraet_pruefung_abschliessen', id=geraet.id, regel=regel.position) }}">Prüfung erfassen</a></td>
+                {% endif %}
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p>Für dieses Gerät ist keine Prüfregel hinterlegt.</p>
+    {% endif %}
+    {% if geraete_bearbeiten %}
+    <nav class="geraet-aktionen" aria-label="Prüfplanung">
+        <a href="{{ url_for('geraet_pruefplanung', id=geraet.id) }}">Prüfplanung bearbeiten</a>
+    </nav>
+    {% endif %}
+    {% if verfallsdatum %}
+    <p class="geraet-verfall"><strong>Verfallsdatum</strong>
+        <time datetime="{{ verfallsdatum.isoformat() }}">{{ verfallsdatum.strftime('%d.%m.%Y') }}</time>
+    </p>
+    {% endif %}
+</section>
+
 <div class="box">
-    <h3>{{ geraet["name"] }}</h3>
+    <h3>Gerätedaten</h3>
 
     <table class="inventar-tabelle">
         <tr>
@@ -100,16 +125,6 @@
         <tr>
             <td>Fachnummer</td>
             <td>{{ geraet["fachnummer"] }}</td>
-        </tr>
-
-        <tr>
-            <td>Prüfdatum</td>
-            <td>{{ geraet["pruefdatum"] }}</td>
-        </tr>
-
-        <tr>
-            <td>Ablaufdatum</td>
-            <td>{{ geraet["ablaufdatum"] }}</td>
         </tr>
 
         <tr>

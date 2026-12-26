@@ -26,7 +26,7 @@ def validiere_monate(monate):
 
 
 def iso_pruefdatum(wert):
-    if not wert:
+    if not isinstance(wert, str) or not wert:
         return None
     try:
         ergebnis = date.fromisoformat(wert)
