@@ -274,31 +274,13 @@
             </div>
 
 
-            <!-- PRÜFUNG -->
             <div class="edit-section">
-                <h3>Prüfung</h3>
-
+                <h3>Verfallsdatum</h3>
                 <div class="form-group">
-                    <label>Prüfdatum</label>
-                    <input
-                        type="text"
-                        name="pruefdatum"
-                        value="{{ geraet['pruefdatum'] or '' }}"
-                        placeholder="YYYY-MM-DD"
-                    >
-                </div>
-
-                <div class="form-group">
-                    <label>Ablaufdatum</label>
-                    <input
-                        type="text"
-                        name="ablaufdatum"
-                        value="{{ geraet['ablaufdatum'] or '' }}"
-                        placeholder="YYYY-MM-DD"
-                    >
+                    <label for="verfallsdatum">Verwendbar bis</label>
+                    <input type="date" id="verfallsdatum" name="verfallsdatum" value="{{ geraet.verfallsdatum or '' }}">
                 </div>
             </div>
-
 
             <!-- WEITERE ANGABEN -->
             <div class="edit-section">

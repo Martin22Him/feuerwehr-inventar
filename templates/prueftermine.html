@@ -1,119 +1,159 @@
 {% extends "base.html" %}
-
 {% block title %}Prüftermine{% endblock %}
-
-{% block content %}
-
-<div class="box">
-    <h2>Prüftermine</h2>
-
-    <form method="get">
-        <input type="text" name="suche" placeholder="Suche..." value="{{ suche }}">
-
-        <select name="fahrzeug">
-            <option value="">Alle Fahrzeuge</option>
-            {% for f in fahrzeuge %}
-                <option value="{{ f }}" {% if f == fahrzeug %}selected{% endif %}>{{ f }}</option>
-            {% endfor %}
-        </select>
-
-        <select name="kategorie">
-            <option value="">Alle Kategorien</option>
-            {% for k in kategorien %}
-                <option value="{{ k }}" {% if k == kategorie %}selected{% endif %}>{{ k }}</option>
-            {% endfor %}
-        </select>
-
-        <button type="submit">Filtern</button>
-    </form>
-</div>
-
-{% if faellige_regeln or ohne_pruefdatum %}
-<div class="box">
-    <h3>Fälligkeiten aus Prüfregeln</h3>
-    {% if faellige_regeln %}
-    <div class="table-wrapper">
-        <table class="inventar-tabelle">
-            <thead><tr><th>Gerät</th><th>Standort</th><th>Prüfregel</th><th>Prüfstelle</th><th>Nächste Prüfung</th>{% if geraete_bearbeiten %}<th>Aktion</th>{% endif %}</tr></thead>
-            <tbody>
-            {% for regel in faellige_regeln %}
-            <tr class="{{ 'status-' ~ regel.statusfarbe if regel.statusfarbe != 'normal' else '' }}">
-                <td><a href="{{ url_for('geraet_detail', id=regel.geraet.id) }}">{{ regel.geraet.name }}</a> {{ regel.geraet.interne_nummer or '' }}</td>
-                <td>{{ regel.geraet.fahrzeug }}</td><td>{{ regel.frist }}</td><td>{{ regel.pruefstelle }}</td>
-                <td>{{ regel.faelligkeit.strftime('%d.%m.%Y') }}</td>
-                {% if geraete_bearbeiten %}<td><a href="{{ url_for('geraet_pruefung_abschliessen', id=regel.geraet.id, regel=regel.position) }}">Prüfung erfassen</a></td>{% endif %}
-            </tr>
-            {% endfor %}
-            </tbody>
-        </table>
-    </div>
+{% macro geraetelink(geraet) %}
+    <a href="{{ url_for('geraet_detail', id=geraet.id) }}">{{ geraet.name }}</a>
+    {% if geraet.interne_nummer or geraet.barcode %}
+    <small class="pruef-sekundaer">{{ geraet.interne_nummer or geraet.barcode }}</small>
     {% endif %}
-    {% if ohne_pruefdatum %}
-    <details>
-        <summary>Letztes Prüfdatum fehlt ({{ ohne_pruefdatum|length }} Prüfregeln)</summary>
-        <ul>
-        {% for regel in ohne_pruefdatum %}
-            <li><a href="{{ url_for('geraet_pruefplanung' if geraete_bearbeiten else 'geraet_detail', id=regel.geraet.id) }}">{{ regel.geraet.name }} · {{ regel.geraet.fahrzeug }} · {{ regel.frist }}</a></li>
-        {% endfor %}
-        </ul>
-    </details>
-    {% endif %}
-</div>
-{% endif %}
-
-<div class="box">
-    <h3>Ablaufdaten der Geräte</h3>
-    <div class="table-wrapper">
-        <table class="inventar-tabelle">
-            <tr>
-                <th>Interne Nummer</th>
-                <th>Barcode</th>
-                <th>Name</th>
-                <th>Hersteller</th>
-                <th>Kategorie</th>
-                <th>Fahrzeug</th>
-                <th>Fachnummer</th>
-                <th>Prüfdatum</th>
-                <th>Ablaufdatum</th>
-                <th>Prüfstatus</th>
-                <th>Details</th>
-                {% if geraete_bearbeiten %}<th>Aktion</th>{% endif %}
-            </tr>
-
-            {% for item in daten %}
-            <tr class="{{ 'status-' ~ item['statusfarbe'] if item['statusfarbe'] != 'normal' else '' }}">
-                <td>{{ item["interne_nummer"] }}</td>
-                <td>{{ item["barcode"] }}</td>
-                <td>{{ item["name"] }}</td>
-                <td>{{ item["hersteller"] }}</td>
-                <td>{{ item["kategorie"] }}</td>
-                <td>{{ item["fahrzeug"] }}</td>
-                <td>{{ item["fachnummer"] }}</td>
-                <td>{{ item["pruefdatum"] }}</td>
-                <td>{{ item["ablaufdatum"] }}</td>
-                <td>
-    {% if item["pruefstatus"] == "in Prüfung" %}
-        <strong style="color: #0d6efd;">in Prüfung</strong>
-    {% else %}
-        {{ item["pruefstatus"] }}
-    {% endif %}
-</td>
-                <td>
-                    <a href="/geraet/{{ item['id'] }}">Details</a>
-                </td>
-                {% if geraete_bearbeiten %}
-                <td>
-                    {% if item["pruefstatus"] != "in Prüfung" %}
-                        <a href="/geraet/{{ item['id'] }}/in_pruefung">In Prüfung setzen</a>
-                    {% else %}
-                        <span style="color: gray;">läuft bereits</span>
-                    {% endif %}
-                </td>
+{% endmacro %}
+{% macro standort(geraet) %}
+    {{ geraet.fahrzeug or '—' }}{% if geraet.fachnummer %}<small class="pruef-sekundaer">{{ geraet.fachnummer }}</small>{% endif %}
+{% endmacro %}
+{% macro regeltabelle(regeln, mit_datum) %}
+<div class="table-wrapper">
+    <table class="inventar-tabelle">
+        <thead><tr>
+            <th>Gerät</th><th>Standort</th><th>Prüfregel</th><th>Prüfstelle</th>
+            {% if mit_datum %}<th>Nächste Prüfung</th>{% endif %}
+            {% if geraete_bearbeiten %}<th>Aktion</th>{% endif %}
+        </tr></thead>
+        <tbody>
+        {% for regel in regeln %}
+        <tr>
+            <td>{{ geraetelink(regel.geraet) }}</td>
+            <td>{{ standort(regel.geraet) }}</td>
+            <td>{{ regel.frist }}{% if regel.art %}<small class="pruef-sekundaer">{{ regel.art }}</small>{% endif %}</td>
+            <td>{{ regel.pruefstelle or '—' }}</td>
+            {% if mit_datum %}
+            <td>
+                <time datetime="{{ regel.faelligkeit.isoformat() }}">{{ regel.faelligkeit.strftime('%d.%m.%Y') }}</time>
+                <small class="pruef-sekundaer pruef-status status-{{ regel.statusfarbe }}">{{ regel.terminstatus }}</small>
+            </td>
+            {% endif %}
+            {% if geraete_bearbeiten %}
+            <td>
+                {% if not mit_datum and regel.monate %}
+                    <a href="{{ url_for('geraet_pruefplanung', id=regel.geraet.id) }}">Prüfdatum ergänzen</a>
+                {% else %}
+                    <a href="{{ url_for('geraet_pruefung_abschliessen', id=regel.geraet.id, regel=regel.position) }}">Prüfung erfassen</a>
+                    {% if regel.geraet.pruefstatus != 'in Prüfung' %}
+                    <small class="pruef-sekundaer"><a href="{{ url_for('geraet_in_pruefung', id=regel.geraet.id) }}">In Prüfung setzen</a></small>
+                    {% else %}<small class="pruef-sekundaer">In Prüfung</small>{% endif %}
                 {% endif %}
-            </tr>
-            {% endfor %}
-        </table>
-    </div>
+            </td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
 </div>
+{% endmacro %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='pruefansicht.css') }}">
+<div class="pruefansicht">
+    <section class="box">
+        <h2>Prüftermine</h2>
+        <nav class="pruefansicht-nav" aria-label="Ansicht wechseln">
+        {% for key, label in [('pruefungen','Prüfungen'), ('verfall','Verfallsdaten'), ('bisherige','Bisherige Datumswerte')] %}
+            <a href="{{ url_for('prueftermine', ansicht=key, suche=suche, fahrzeug=fahrzeug, kategorie=kategorie) }}"
+               {% if ansicht == key %}aria-current="page"{% endif %}>{{ label }}</a>
+        {% endfor %}
+        </nav>
 
+        <form class="pruef-filter" method="get">
+            <input type="hidden" name="ansicht" value="{{ ansicht }}">
+            <label>Suche <input type="search" name="suche" value="{{ suche }}"></label>
+            <label>Standort
+                <select name="fahrzeug">
+                    <option value="">Alle Standorte</option>
+                    {% for f in fahrzeuge %}
+                    <option value="{{ f }}" {% if f == fahrzeug %}selected{% endif %}>{{ f }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <label>Kategorie
+                <select name="kategorie">
+                    <option value="">Alle Kategorien</option>
+                    {% for k in kategorien %}
+                    <option value="{{ k }}" {% if k == kategorie %}selected{% endif %}>{{ k }}</option>
+                    {% endfor %}
+                </select>
+            </label>
+            <button type="submit">Filtern</button>
+        </form>
+    </section>
+
+    {% if ansicht == 'pruefungen' %}
+    <section class="box">
+        <h3>Geplante Prüfungen</h3>
+        {% if faellige_regeln %}
+            {{ regeltabelle(faellige_regeln, true) }}
+        {% else %}
+            <p>Für diese Auswahl gibt es keine berechneten Prüftermine.</p>
+        {% endif %}
+        {% if ohne_pruefdatum %}
+        <details class="pruef-gruppe">
+            <summary>Letztes Prüfdatum fehlt ({{ ohne_pruefdatum|length }})</summary>
+            {{ regeltabelle(ohne_pruefdatum, false) }}
+        </details>
+        {% endif %}
+        {% if nach_anlass %}
+        <details class="pruef-gruppe">
+            <summary>Prüfungen ohne Kalendertermin ({{ nach_anlass|length }})</summary>
+            {{ regeltabelle(nach_anlass, false) }}
+        </details>
+        {% endif %}
+    </section>
+    {% elif ansicht == 'verfall' %}
+    <section class="box">
+        <h3>Verfallsdaten</h3>
+        {% if verfallsdaten %}
+        <div class="table-wrapper">
+            <table class="inventar-tabelle">
+                <thead><tr><th>Gerät</th><th>Standort</th><th>Verfallsdatum</th><th>Status</th></tr></thead>
+                <tbody>
+                {% for geraet in verfallsdaten %}
+                <tr>
+                    <td>{{ geraetelink(geraet) }}</td>
+                    <td>{{ standort(geraet) }}</td>
+                    <td><time datetime="{{ geraet.datum.isoformat() }}">{{ geraet.datum.strftime('%d.%m.%Y') }}</time></td>
+                    <td><span class="pruef-status status-{{ geraet.statusfarbe }}">{{ geraet.terminstatus }}</span></td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p>Für diese Auswahl sind keine Verfallsdaten hinterlegt.</p>
+        {% endif %}
+    </section>
+    {% else %}
+    <section class="box">
+        <h3>Bisherige Datumswerte</h3>
+        <p>Hier stehen die alten Prüfdaten und Ablaufwerte als Referenz für die Zuordnung.</p>
+        {% if bisherige_daten %}
+        <div class="table-wrapper">
+            <table class="inventar-tabelle">
+                <thead><tr><th>Gerät</th><th>Standort</th><th>Bisheriges Prüfdatum</th><th>Bisheriger Ablaufwert</th>{% if geraete_bearbeiten %}<th>Aktion</th>{% endif %}</tr></thead>
+                <tbody>
+                {% for geraet in bisherige_daten %}
+                <tr>
+                    <td>{{ geraetelink(geraet) }}</td><td>{{ standort(geraet) }}</td>
+                    <td>{{ geraet.pruefdatum or '—' }}</td><td>{{ geraet.ablaufdatum or '—' }}</td>
+                    {% if geraete_bearbeiten %}
+                    <td>{% if geraet.pruefstatus == 'in Prüfung' %}In Prüfung{% else %}
+                        <a href="{{ url_for('geraet_in_pruefung', id=geraet.id) }}">In Prüfung setzen</a>
+                    {% endif %}</td>
+                    {% endif %}
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p>Für diese Auswahl liegen keine bisherigen Datumswerte vor.</p>
+        {% endif %}
+    </section>
+    {% endif %}
+</div>
 {% endblock %}

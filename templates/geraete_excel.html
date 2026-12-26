@@ -13,6 +13,7 @@
         <label for="modus">Importmodus</label>
         <select id="modus" name="modus">
             <option value="update">Prüfplanung für bestehende Geräte übernehmen</option>
+            <option value="verfall" {% if modus == 'verfall' %}selected{% endif %}>Nur Verfallsdaten bestehender Geräte übernehmen</option>
             <option value="vorlage" {% if modus == 'vorlage' %}selected{% endif %}>Geräte aus Vorlage hinzufügen</option>
         </select>
         <label for="datei">Excel-Datei</label>
@@ -59,10 +60,10 @@
                 {% for z in zeilen %}
                 <tr>
                     <td><input type="checkbox" name="zeile" value="{{ z.zeile }}" aria-label="Zeile {{ z.zeile }} übernehmen"
-                        {% if z.fehler %}disabled{% elif (modus == 'update' and (z.regelvorschau or z.verfallsdatum) and not z.name_abweichend) or (modus == 'vorlage' and neue_vorlage and not z.hinweis) %}checked{% endif %}></td>
-                    <td>{{ z.zeile }}</td><td>{{ z.name }}{% if modus == 'update' and z.ziel_id %}<br><small>ID {{ z.ziel_id }}</small>{% endif %}{% if modus == 'vorlage' and z.anzahl > 1 %} ({{ z.anzahl }}){% endif %}</td>
+                        {% if z.fehler %}disabled{% elif (modus != 'vorlage' and not z.name_abweichend and (z.verfallsdatum or modus == 'update' and z.regelvorschau)) or (modus == 'vorlage' and neue_vorlage and not z.hinweis) %}checked{% endif %}></td>
+                    <td>{{ z.zeile }}</td><td>{{ z.name }}{% if modus != 'vorlage' and z.ziel_id %}<br><small>ID {{ z.ziel_id }}</small>{% endif %}{% if modus == 'vorlage' and z.anzahl > 1 %} ({{ z.anzahl }}){% endif %}</td>
                     <td>{{ z.standort }} {{ z.fach }}</td><td>
-                        {% for regel in z.regelvorschau %}
+                        {% for regel in z.regelvorschau if modus != 'verfall' %}
                             <div>{{ regel[0] }} {{ regel[2] }}{% if regel[1] %} · {{ regel[1] }}{% endif %}
                             {% if regel|length == 6 %}
                                 {% if regel[4] %} · alle {{ regel[4] }} Monate{% endif %}
