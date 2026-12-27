@@ -6,6 +6,9 @@
 
 <div class="box">
     <h2>Prüfstellen verwalten</h2>
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="status">{{ meldung }}</p>
+    {% endfor %}
     <p>Hier können Prüfstellen angezeigt und neue Prüfstellen hinzugefügt werden.</p>
 </div>
 
@@ -36,12 +39,16 @@
                 <tr>
                     <th>ID</th>
                     <th>Name</th>
+                    {% if current_user.role == 'admin' %}<th>Aktion</th>{% endif %}
                 </tr>
 
                 {% for stelle in pruefstellen %}
                 <tr>
                     <td>{{ stelle["id"] }}</td>
                     <td>{{ stelle["name"] }}</td>
+                    {% if current_user.role == 'admin' %}
+                    <td><a href="{{ url_for('pruefstelle_loeschen', id=stelle.id) }}">Löschen</a></td>
+                    {% endif %}
                 </tr>
                 {% endfor %}
             </table>

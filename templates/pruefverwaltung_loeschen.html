@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Prüfschema' if ist_schema else 'Prüfstelle' }} löschen{% endblock %}
+{% block content %}
+<div class="box">
+    <h2>{{ 'Prüfschema' if ist_schema else 'Prüfstelle' }} löschen</h2>
+    <p><strong>{{ eintrag.name }}</strong></p>
+    {% if verwendet %}
+        <p>Dieses Schema ist in mindestens einem Prüfprotokoll gespeichert. Du kannst es deaktivieren, damit die alten Prüfprotokolle darauf zugreifen können.</p>
+        <a href="{{ url_for('pruefschema_bearbeiten', id=id) }}">Prüfschema bearbeiten</a>
+    {% else %}
+        {% if ist_schema %}
+            <p>Die Prüfpunkte dieses Schemas werden ebenfalls gelöscht.</p>
+            {% if eintrag.excel_wehr_id %}<p>Wenn die Prüfpunkte noch an einer Prüfregel hinterlegt sind, kann die Software das Schema beim nächsten Prüfabschluss erneut anlegen.</p>{% endif %}
+        {% else %}
+            <p>Die Prüfstelle wird aus der Auswahlliste entfernt. Ihr Name bleibt in gespeicherten Prüfungen und Prüfregeln erhalten.</p>
+        {% endif %}
+        <form method="post">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button type="submit" name="bestaetigen" value="1">Endgültig löschen</button>
+        </form>
+    {% endif %}
+    <a class="nav-button" href="{{ url_for('pruefschemata_liste' if ist_schema else 'pruefstellen_verwalten') }}">Zurück zur Übersicht</a>
+</div>
+{% endblock %}

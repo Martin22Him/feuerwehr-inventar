@@ -6,6 +6,9 @@
 
 <div class="box">
     <h2>Prüfschemata</h2>
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="status">{{ meldung }}</p>
+    {% endfor %}
 
     <p>
         <a href="{{ url_for('pruefschema_neu') }}" class="nav-button" style="display:inline-block; width:auto;">
@@ -33,6 +36,10 @@
                     <a href="{{ url_for('pruefschema_detail', id=schema['id']) }}">Öffnen</a>
                     |
                     <a href="{{ url_for('pruefschema_bearbeiten', id=schema['id']) }}">Bearbeiten</a>
+                    {% if current_user.role == 'admin' or schema.excel_wehr_id %}
+                    |
+                    <a href="{{ url_for('pruefschema_loeschen', id=schema.id) }}">Löschen</a>
+                    {% endif %}
                 </td>
             </tr>
             {% endfor %}
