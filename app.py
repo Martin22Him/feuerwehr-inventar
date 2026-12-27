@@ -1309,7 +1309,7 @@ def pruefschemata_liste():
     cursor = verbindung.cursor()
 
     db_execute(cursor, """
-        SELECT id, name, kategorie, beschreibung, aktiv, erstellt_am
+        SELECT id, name, kategorie, beschreibung, aktiv, erstellt_am, excel_wehr_id
         FROM pruefschemata
         WHERE excel_wehr_id IS NULL OR excel_wehr_id = ? OR ? = 'admin'
         ORDER BY kategorie ASC, name ASC
@@ -6570,6 +6570,13 @@ def geraet_pruefung_abschliessen(id):
             flash("Bitte ein Prüfschema auswählen.", "danger")
             return redirect(url_for("geraet_pruefung_abschliessen", id=id))
 
+        if schema_id is not None and USING_POSTGRES:
+            db_execute(cursor, "SELECT id FROM pruefschemata WHERE id = ? FOR KEY SHARE", (schema_id,))
+            if not cursor.fetchone():
+                verbindung.close()
+                flash("Das Prüfschema wurde inzwischen gelöscht. Bitte die Prüfung neu öffnen.", "danger")
+                return redirect(url_for("geraet_pruefung_abschliessen", id=id, regel=request.form.get("regel", "")))
+
         db_execute(cursor, """
             INSERT INTO pruefprotokolle (
                 geraet_id,
@@ -6949,6 +6956,57 @@ def barcode_sammeln_leeren():
     session["barcode_liste"] = []
     session.modified = True
     return redirect(url_for("barcode_sammeln"))
+
+@app.route("/pruefstellen/<int:id>/loeschen", defaults={"typ": "stelle"}, methods=["GET", "POST"],
+           endpoint="pruefstelle_loeschen")
+@app.route("/pruefschemata/<int:id>/loeschen", defaults={"typ": "schema"}, methods=["GET", "POST"],
+           endpoint="pruefschema_loeschen")
+@geraetewart_required
+def pruefverwaltung_loeschen(id, typ):
+    ist_schema = typ == "schema"
+    if not ist_schema and current_user.role != "admin":
+        abort(403)
+
+    db = hole_db_verbindung()
+    try:
+        cursor = db.cursor()
+        speichern = request.method == "POST"
+        if speichern and not USING_POSTGRES:
+            cursor.execute("BEGIN IMMEDIATE")
+        sperre = " FOR UPDATE" if speichern and USING_POSTGRES else ""
+        if ist_schema:
+            db_execute(cursor, "SELECT name, excel_wehr_id FROM pruefschemata WHERE id = ?" + sperre, (id,))
+        else:
+            db_execute(cursor, "SELECT name FROM pruefstellen WHERE id = ?" + sperre, (id,))
+        eintrag = cursor.fetchone()
+        if not eintrag:
+            abort(404)
+        if ist_schema and current_user.role != "admin":
+            if eintrag["excel_wehr_id"] is None or str(eintrag["excel_wehr_id"]) != str(current_user.wehr_id):
+                abort(403)
+
+        verwendet = False
+        if ist_schema:
+            db_execute(cursor, "SELECT 1 FROM pruefprotokolle WHERE schema_id = ? LIMIT 1", (id,))
+            verwendet = cursor.fetchone() is not None
+        if speichern and request.form.get("bestaetigen") == "1" and not verwendet:
+            if ist_schema:
+                db_execute(cursor, "DELETE FROM pruefpunkte WHERE schema_id = ?", (id,))
+                db_execute(cursor, "DELETE FROM pruefschemata WHERE id = ?", (id,))
+                flash("Das Prüfschema wurde gelöscht.", "success")
+            else:
+                db_execute(cursor, "DELETE FROM pruefstellen WHERE id = ?", (id,))
+                flash("Die Prüfstelle wurde aus der Auswahlliste gelöscht.", "success")
+            db.commit()
+            return redirect(url_for("pruefschemata_liste" if ist_schema else "pruefstellen_verwalten"))
+        status = 200
+        if speichern:
+            status = 409 if verwendet else 400
+        return render_template("pruefverwaltung_loeschen.html", eintrag=eintrag, id=id,
+                               ist_schema=ist_schema, verwendet=verwendet), status
+    finally:
+        db.close()
+
 
 @app.route("/pruefstellen", methods=["GET", "POST"])
 @login_required
