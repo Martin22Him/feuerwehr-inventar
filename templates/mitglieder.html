@@ -73,11 +73,13 @@
             </p>
         </div>
 
+        {% if kleiderkammer_zugriff %}
         <div class="mitglieder-actions">
             <a href="{{ url_for('mitglieder_excel') }}" class="nav-button">
                 Mitglieder aus Excel importieren
             </a>
         </div>
+        {% endif %}
     </div>
 
     <nav class="mitglieder-actions" aria-label="Mitgliederstatus">

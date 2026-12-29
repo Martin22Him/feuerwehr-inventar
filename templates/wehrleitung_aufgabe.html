@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ aufgabe.titel }}{% endblock %}
+{% block content %}
+<section class="box">
+    <a href="{{ url_for('wehrleitung') }}">← Zurück zu den Aufgaben</a>
+    <h2>{{ aufgabe.titel }}</h2>
+    <p>{{ aktive_wehr_name }} · {{ aufgabe.erstellt_von }} · {{ aufgabe.erstellt_am }}</p>
+    <p style="white-space:pre-wrap; overflow-wrap:anywhere">{{ aufgabe.beschreibung }}</p>
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label for="status">Status</label>
+        <select id="status" name="status" required>
+        {% for status in statuswerte %}
+            <option value="{{ status }}" {% if status == aufgabe.status %}selected{% endif %}>{{ status }}</option>
+        {% endfor %}
+        </select>
+        <button name="aktion" value="status">Status speichern</button>
+    </form>
+</section>
+<section class="box">
+    <h3>Kommentare</h3>
+    {% for kommentar in kommentare %}
+    <article>
+        <p><strong>{{ kommentar.autor }}</strong> · {{ kommentar.erstellt_am }}</p>
+        <p style="white-space:pre-wrap; overflow-wrap:anywhere">{{ kommentar.text }}</p>
+    </article>
+    {% else %}
+    <p>Es gibt noch keine Kommentare.</p>
+    {% endfor %}
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <p><label for="kommentar">Fortschritt kommentieren</label><br><textarea id="kommentar" name="kommentar" required rows="4" cols="65" maxlength="2000" style="max-width:100%"></textarea></p>
+        <button name="aktion" value="kommentar">Kommentar speichern</button>
+    </form>
+</section>
+{% if mails.gesendet < mails.gesamt %}
+<section class="box">
+    <h3>E-Mail-Benachrichtigungen</h3>
+    <p>{{ mails.gesendet }} von {{ mails.gesamt }} E-Mails an den Versanddienst übergeben.</p>
+    {% if versand_konfiguriert %}
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button name="aktion" value="mail_wiederholen">Offene E-Mails erneut senden</button>
+    </form>
+    {% else %}
+    <p>Der E-Mail-Versand ist noch nicht eingerichtet.</p>
+    {% endif %}
+</section>
+{% endif %}
+{% endblock %}

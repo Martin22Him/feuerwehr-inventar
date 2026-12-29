@@ -16,6 +16,7 @@
     {% for kategorie, text in get_flashed_messages(with_categories=true) %}
         <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ text }}</p>
     {% endfor %}
+{% if mangel_bearbeiten %}
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="version" value="{{ meldung.version }}">
@@ -42,13 +43,15 @@
         <textarea id="notiz" name="notiz" rows="4" cols="55" style="max-width:100%;" maxlength="2000">{{ meldung.notiz }}</textarea>
         <p><button name="aktion" value="speichern">Änderungen speichern</button></p>
     </form>
+{% endif %}
+    {% if not mangel_bearbeiten %}<p>Status <strong>{{ meldung.status }}</strong></p>{% if meldung.notiz %}<p>{{ meldung.notiz }}</p>{% endif %}{% endif %}
     {% if meldung.bearbeiter %}<p>Zuletzt bearbeitet von {{ meldung.bearbeiter }}.</p>{% endif %}
 </section>
 <section class="box">
     <h3>E-Mail-Benachrichtigungen</h3>
     {% if mails.gesamt %}
         <p>{{ mails.gesendet }} von {{ mails.gesamt }} E-Mails an den Versanddienst übergeben.</p>
-        {% if mails.gesendet < mails.gesamt %}
+        {% if mangel_bearbeiten and mails.gesendet < mails.gesamt %}
             {% if versand_konfiguriert %}
                 <form method="post">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

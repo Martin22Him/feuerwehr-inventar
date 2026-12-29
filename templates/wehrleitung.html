@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Wehrleitung{% endblock %}
+{% block content %}
+<section class="box">
+    <h2>Aufgaben der Wehrleitung</h2>
+    <p>{{ aktive_wehr_name }}</p>
+    {% if aufgaben %}
+    <div class="table-wrapper">
+        <table class="inventar-tabelle">
+            <thead><tr><th>Aufgabe</th><th>Status</th><th>Erstellt am</th></tr></thead>
+            <tbody>
+            {% for aufgabe in aufgaben %}
+            <tr>
+                <td><a href="{{ url_for('wehrleitung_aufgabe', id=aufgabe.id) }}">{{ aufgabe.titel }}</a></td>
+                <td>{{ aufgabe.status }}</td><td>{{ aufgabe.erstellt_am }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <p>Für diese Wehr sind noch keine Aufgaben angelegt.</p>
+    {% endif %}
+</section>
+<section class="box">
+    <h3>Neue Aufgabe</h3>
+    {% if fehler %}<p role="alert">{{ fehler }}</p>{% endif %}
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <p><label for="titel">Titel</label><br><input id="titel" name="titel" value="{{ titel }}" required maxlength="160" style="max-width:100%" size="50"></p>
+        <p><label for="beschreibung">Beschreibung</label><br><textarea id="beschreibung" name="beschreibung" rows="5" cols="65" required maxlength="4000" style="max-width:100%">{{ beschreibung }}</textarea></p>
+        <button type="submit">Aufgabe anlegen</button>
+    </form>
+</section>
+{% endblock %}

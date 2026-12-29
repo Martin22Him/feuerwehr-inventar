@@ -5,13 +5,15 @@
 {% block content %}
 
 <div class="box">
-    <h2>Fahrzeuge verwalten</h2>
+    <h2>{{ "Fahrzeuge verwalten" if geraete_bearbeiten else "Fahrzeugübersicht" }}</h2>
 
+{% if geraete_bearbeiten %}
     <p>
         <a href="{{ url_for('fahrzeug_neu') }}" class="nav-button" style="display:inline-block; width:auto;">
             Fahrzeug anlegen
         </a>
     </p>
+{% endif %}
 
     {% if fahrzeuge %}
         <div class="table-wrapper">
@@ -26,7 +28,7 @@
                     <th>Schlauchwechsel</th>
                     <th>Wehr</th>
                     <th>Aktiv</th>
-                    <th>Aktion</th>
+                    {% if geraete_bearbeiten %}<th>Aktion</th>{% endif %}
                 </tr>
 
                 {% for fahrzeug in fahrzeuge %}
@@ -40,11 +42,13 @@
                     <td>{{ fahrzeug["schlauchwechsel"] }}</td>
                     <td>{{ fahrzeug["wehr_name"] }}</td>
                     <td>{% if fahrzeug["aktiv"] %}Ja{% else %}Nein{% endif %}</td>
+{% if geraete_bearbeiten %}
                     <td>
                         <a href="{{ url_for('fahrzeug_bearbeiten', schluessel=fahrzeug['schluessel']) }}">
                              Bearbeiten
                         </a>
                     </td>
+{% endif %}
                 </tr>
                 {% endfor %}
             </table>

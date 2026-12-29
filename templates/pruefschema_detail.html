@@ -12,13 +12,17 @@
     <p><strong>Aktiv:</strong> {% if schema["aktiv"] %}Ja{% else %}Nein{% endif %}</p>
 
     <p>
+{% if geraete_bearbeiten %}
         <a href="{{ url_for('pruefschema_bearbeiten', id=schema['id']) }}" class="nav-button" style="display:inline-block; width:auto;">
             Prüfschema bearbeiten
         </a>
+{% endif %}
 
+{% if geraete_bearbeiten %}
         <a href="{{ url_for('pruefpunkt_neu', schema_id=schema['id']) }}" class="nav-button" style="display:inline-block; width:auto;">
             Prüfpunkt hinzufügen
         </a>
+{% endif %}
 
         <a href="{{ url_for('pruefschemata_liste') }}">Zurück</a>
     </p>
@@ -34,7 +38,7 @@
                 <th>Prüfpunkt</th>
                 <th>Hinweis</th>
                 <th>Pflichtfeld</th>
-                <th>Aktionen</th>
+                {% if geraete_bearbeiten %}<th>Aktionen</th>{% endif %}
             </tr>
 
             {% for punkt in pruefpunkte %}
@@ -43,9 +47,11 @@
                 <td>{{ punkt["pruefpunkt"] }}</td>
                 <td>{{ punkt["hinweis"] }}</td>
                 <td>{% if punkt["pflichtfeld"] %}Ja{% else %}Nein{% endif %}</td>
+{% if geraete_bearbeiten %}
                 <td>
                     <a href="{{ url_for('pruefpunkt_bearbeiten', id=punkt['id']) }}">Bearbeiten</a>
                 </td>
+{% endif %}
             </tr>
             {% endfor %}
         </table>

@@ -272,7 +272,7 @@
     </div>
 
 
-    {% if mitglied.aktiv or mitglied.spindnummer %}
+    {% if kleiderkammer_zugriff and (mitglied.aktiv or mitglied.spindnummer) %}
     <section class="dienstgrad-box" aria-labelledby="spind-und-austritt">
         <h2 id="spind-und-austritt">Spind und Mitgliedsstatus</h2>
         {% if mitglied.aktiv %}
@@ -329,6 +329,7 @@
         {% endif %}
         {% for abzeichen in offene_abzeichen %}
             <p><strong>{{ abzeichen.bezeichnung }}</strong> · {{ abzeichen.anzahl // 2 }} Paar{% if abzeichen.anzahl % 2 %} + 1 Stück{% endif %}</p>
+{% if kleiderkammer_zugriff %}
             <form class="mitglied-status-form" method="post" action="{{ url_for('mitglied_abzeichen_zurueckgeben', id=mitglied.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <input type="hidden" name="bereich" value="{{ bereich }}">
@@ -342,6 +343,7 @@
                 {% endif %}
                 <button name="komplett" value="1" formnovalidate>Alle Abzeichen dieser Art zurückbuchen</button>
             </form>
+{% endif %}
         {% endfor %}
         {% if not offene_kleidung and not offene_abzeichen %}
             <p>Alle Rückgaben sind erledigt.</p>
@@ -547,12 +549,14 @@
 
                 <div class="kleidung-actions">
 
+{% if kleiderkammer_zugriff %}
                     <a href="{{ url_for(
                         'kleidung_bearbeiten',
                         id=item['id']
                     ) }}">
                         Bearbeiten
                     </a>
+{% endif %}
 
 
                     {% if kleiderkammer_zugriff %}

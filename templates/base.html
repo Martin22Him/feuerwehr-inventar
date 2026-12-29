@@ -295,11 +295,11 @@
     <nav class="sidebar" aria-label="Hauptnavigation">
         <a href="{{ url_for('startseite') }}" class="nav-button">Startseite</a>
 
-        {% if geraete_bearbeiten %}
+        {% if geraete_ansehen %}
             <section class="nav-group" aria-labelledby="nav-geraete">
                 <h2 id="nav-geraete">Geräte &amp; Fahrzeuge</h2>
                 <a href="{{ url_for('geraete') }}" class="nav-button">Gerätschaften</a>
-                <a href="{{ url_for('geraet_neu') }}" class="nav-button">Gerät hinzufügen</a>
+                {% if geraete_bearbeiten %}<a href="{{ url_for('geraet_neu') }}" class="nav-button">Gerät hinzufügen</a>{% endif %}
                 <a href="{{ url_for('atemschutz') }}" class="nav-button">Atemschutz</a>
                 {% if nav_fahrzeuge %}
                     <details>
@@ -313,8 +313,8 @@
                         </div>
                     </details>
                 {% endif %}
-                <a href="{{ url_for('fahrzeug_neu') }}" class="nav-button">Fahrzeug anlegen</a>
-                <a href="{{ url_for('fahrzeuge_verwalten') }}" class="nav-button">Fahrzeuge verwalten</a>
+                {% if geraete_bearbeiten %}<a href="{{ url_for('fahrzeug_neu') }}" class="nav-button">Fahrzeug anlegen</a>{% endif %}
+                <a href="{{ url_for('fahrzeuge_verwalten') }}" class="nav-button">{{ "Fahrzeuge verwalten" if geraete_bearbeiten else "Fahrzeugübersicht" }}</a>
                 <a href="{{ url_for('barcode_suche') }}" class="nav-button">Barcode-Suche</a>
                 <a href="{{ url_for('geraetelager') }}" class="nav-button">Gerätelager</a>
             </section>
@@ -326,7 +326,7 @@
                 <a href="{{ url_for('prueftermine') }}" class="nav-button">Prüftermine</a>
                 <a href="{{ url_for('pruefauftrag') }}" class="nav-button">Geräte in Prüfung</a>
                 <a href="{{ url_for('mangel_geraet_auswaehlen') }}" class="nav-button">Mangel melden</a>
-                {% if geraete_bearbeiten %}
+                {% if geraete_bearbeiten or wehrleitung_zugriff %}
                     <a href="{{ url_for('maengel_liste') }}" class="nav-button">Mängelmeldungen</a>
                     <a href="{{ url_for('pruefstellen_verwalten') }}" class="nav-button">Prüfstellen</a>
                     <a href="{{ url_for('pruefschemata_liste') }}" class="nav-button">Prüfschemata</a>
@@ -334,7 +334,7 @@
             </section>
         {% endif %}
 
-        {% if kleiderkammer_zugriff %}
+        {% if kleiderkammer_zugriff or wehrleitung_zugriff %}
             <section class="nav-group" aria-labelledby="nav-kleiderkammer">
                 <h2 id="nav-kleiderkammer">Kleiderkammer</h2>
                 <a href="{{ url_for('kleidung') }}" class="nav-button">Kleidung</a>
@@ -344,6 +344,13 @@
                     <a href="{{ url_for('mangel_geraet_auswaehlen') }}" class="nav-button">Mangel melden</a>
                     <a href="{{ url_for('maengel_liste') }}" class="nav-button">Mängelmeldungen</a>
                 {% endif %}
+            </section>
+        {% endif %}
+
+        {% if wehrleitung_zugriff %}
+            <section class="nav-group" aria-labelledby="nav-wehrleitung">
+                <h2 id="nav-wehrleitung">Wehrleitung</h2>
+                <a href="{{ url_for('wehrleitung') }}" class="nav-button">Aufgaben</a>
             </section>
         {% endif %}
 

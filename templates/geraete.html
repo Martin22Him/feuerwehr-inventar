@@ -62,7 +62,7 @@
 
         <button type="submit">Filtern</button>
         <button type="submit" name="export" value="xlsx">Excel exportieren</button>
-        {% if not lager and not atemschutz %}<a class="nav-button" href="{{ url_for('geraete_excel') }}">Excel importieren</a>{% endif %}
+        {% if geraete_bearbeiten and not lager and not atemschutz %}<a class="nav-button" href="{{ url_for('geraete_excel') }}">Excel importieren</a>{% endif %}
 
         <a href="{{ url_for('geraete_ausser_dienst', atemschutz='1' if atemschutz else None) }}"
            class="nav-button"
@@ -99,7 +99,7 @@
                 <th>Ablaufdatum</th>
                 <th>Anzahl</th>
                 <th>Details</th>
-                <th>Bearbeiten</th>
+                {% if geraete_bearbeiten %}<th>Bearbeiten</th>{% endif %}
             </tr>
 
             {% for item in daten %}
@@ -125,6 +125,7 @@
                         Details
                     </a>
                 </td>
+{% if geraete_bearbeiten %}
                 <td>
                     <a href="{{ url_for(
                         'geraet_bearbeiten',
@@ -136,6 +137,7 @@
                         Bearbeiten
                     </a>
                 </td>
+{% endif %}
             </tr>
             {% else %}
             <tr><td colspan="12">Keine passenden Geräte gefunden.</td></tr>

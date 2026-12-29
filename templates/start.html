@@ -69,9 +69,9 @@
 
 <h2>Startseite</h2>
 
-{% if kleiderkammer_zugriff or geraete_bearbeiten %}
+{% if kleiderkammer_zugriff or geraete_ansehen %}
 <div class="start-bereiche">
-    {% if kleiderkammer_zugriff %}
+    {% if kleiderkammer_zugriff or wehrleitung_zugriff %}
     <section class="start-karte" aria-labelledby="start-kleiderkammer">
         <h3 id="start-kleiderkammer">Kleiderkammer</h3>
         <p>Hier verwaltest du den Kleidungsbestand, ordnest Mitgliedern Kleidung zu und erfasst die Ausgabe von Dienstgradabzeichen.</p>
@@ -83,14 +83,14 @@
     </section>
     {% endif %}
 
-    {% if geraete_bearbeiten %}
+    {% if geraete_ansehen %}
     <section class="start-karte" aria-labelledby="start-geraete">
         <h3 id="start-geraete">Geräte &amp; Fahrzeuge</h3>
         <p>Hier findest du die Gerätschaften auf den Fahrzeugen und im Lager, erfasst neue Geräte und verwaltest die Fahrzeuge deiner Wehr.</p>
         <div class="start-karte-links">
             <a href="{{ url_for('geraete') }}" class="start-hauptlink">Geräteübersicht</a>
-            <a href="{{ url_for('geraet_neu') }}">Gerät hinzufügen</a>
-            <a href="{{ url_for('fahrzeuge_verwalten') }}">Fahrzeuge verwalten</a>
+            {% if geraete_bearbeiten %}<a href="{{ url_for('geraet_neu') }}">Gerät hinzufügen</a>{% endif %}
+            <a href="{{ url_for('fahrzeuge_verwalten') }}">{{ "Fahrzeuge verwalten" if geraete_bearbeiten else "Fahrzeugübersicht" }}</a>
         </div>
     </section>
     {% endif %}
@@ -105,8 +105,8 @@
     {% endif %}
     <div class="start-karte-links">
         <a href="{{ url_for('mangel_geraet_auswaehlen') }}" class="start-hauptlink">Mangel melden</a>
-        {% if geraete_bearbeiten or kleiderkammer_zugriff %}
-            <a href="{{ url_for('maengel_liste') }}">Mängel bearbeiten</a>
+        {% if geraete_bearbeiten or kleiderkammer_zugriff or wehrleitung_zugriff %}
+            <a href="{{ url_for('maengel_liste') }}">{{ "Mängelmeldungen ansehen" if wehrleitung_zugriff else "Mängel bearbeiten" }}</a>
         {% endif %}
     </div>
 </section>

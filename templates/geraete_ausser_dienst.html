@@ -27,8 +27,8 @@
                 <th>Fahrzeug</th>
                 <th>Fachnummer</th>
                 <th>Details</th>
-                <th>Bearbeiten</th>
-                <th>Löschen</th>
+                {% if geraete_bearbeiten %}<th>Bearbeiten</th>{% endif %}
+                {% if geraete_bearbeiten %}<th>Löschen</th>{% endif %}
             </tr>
 
             {% for item in daten %}
@@ -43,12 +43,16 @@
                 <td>
                     <a href="{{ url_for('geraet_detail', id=item['id']) }}">Details</a>
                 </td>
+{% if geraete_bearbeiten %}
                 <td>
                     <a href="{{ url_for('geraet_bearbeiten', id=item['id']) }}">Bearbeiten</a>
                 </td>
+{% endif %}
+{% if geraete_bearbeiten %}
                 <td>
                     <a href="{{ url_for('geraet_loeschen', id=item['id']) }}">Löschen</a>
                 </td>
+{% endif %}
             </tr>
             {% else %}
             <tr><td colspan="10">Keine außer Dienst gestellten Geräte vorhanden.</td></tr>

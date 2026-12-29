@@ -8,7 +8,7 @@
     <h2>{{ titel }}</h2>
 
     <p>
-        <a href="/fahrzeug/{{ schluessel }}/bearbeiten">Fahrzeuginfos bearbeiten</a>
+        {% if geraete_bearbeiten %}<a href="/fahrzeug/{{ schluessel }}/bearbeiten">Fahrzeuginfos bearbeiten</a>{% endif %}
         · <a href="{{ url_for('fahrzeug_mangel_melden', id=fahrzeugdaten.id) }}">Mangel melden</a>
     </p>
 
@@ -41,7 +41,7 @@
                 <th>Ablaufdatum</th>
                 <th>Anzahl</th>
                 <th>Details</th>
-                <th>Bearbeiten</th>
+                {% if geraete_bearbeiten %}<th>Bearbeiten</th>{% endif %}
             </tr>
 
             {% for item in daten %}
@@ -56,7 +56,7 @@
                 <td>{{ item["ablaufdatum"] }}</td>
                 <td>{{ item["anzahl"] }}</td>
                 <td><a href="/geraet/{{ item['id'] }}">Details</a></td>
-                <td><a href="/geraet/{{ item['id'] }}/bearbeiten">Bearbeiten</a></td>
+                {% if geraete_bearbeiten %}<td><a href="/geraet/{{ item['id'] }}/bearbeiten">Bearbeiten</a></td>{% endif %}
             </tr>
             {% endfor %}
         </table>
