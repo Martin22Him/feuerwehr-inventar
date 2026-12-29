@@ -16,7 +16,6 @@
     {% for kategorie, text in get_flashed_messages(with_categories=true) %}
         <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ text }}</p>
     {% endfor %}
-{% if mangel_bearbeiten %}
     <form method="post">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="version" value="{{ meldung.version }}">
@@ -43,15 +42,31 @@
         <textarea id="notiz" name="notiz" rows="4" cols="55" style="max-width:100%;" maxlength="2000">{{ meldung.notiz }}</textarea>
         <p><button name="aktion" value="speichern">Änderungen speichern</button></p>
     </form>
-{% endif %}
-    {% if not mangel_bearbeiten %}<p>Status <strong>{{ meldung.status }}</strong></p>{% if meldung.notiz %}<p>{{ meldung.notiz }}</p>{% endif %}{% endif %}
     {% if meldung.bearbeiter %}<p>Zuletzt bearbeitet von {{ meldung.bearbeiter }}.</p>{% endif %}
+</section>
+<section class="box">
+    <h3>Kommentare</h3>
+    {% for kommentar in kommentare %}
+    <article>
+        <p><strong>{{ kommentar.autor }}</strong> · {{ kommentar.erstellt_am }}</p>
+        <p style="white-space:pre-wrap; overflow-wrap:anywhere;">{{ kommentar.text }}</p>
+    </article>
+    {% else %}
+    <p>Es gibt noch keine Kommentare.</p>
+    {% endfor %}
+    <form method="post">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="aktion" value="kommentar">
+        <p><label for="kommentar">Kommentar hinzufügen</label></p>
+        <textarea id="kommentar" name="kommentar" rows="4" cols="55" style="max-width:100%;" maxlength="2000" required></textarea>
+        <p><button type="submit">Kommentar speichern</button></p>
+    </form>
 </section>
 <section class="box">
     <h3>E-Mail-Benachrichtigungen</h3>
     {% if mails.gesamt %}
         <p>{{ mails.gesendet }} von {{ mails.gesamt }} E-Mails an den Versanddienst übergeben.</p>
-        {% if mangel_bearbeiten and mails.gesendet < mails.gesamt %}
+        {% if mails.gesendet < mails.gesamt %}
             {% if versand_konfiguriert %}
                 <form method="post">
                     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

@@ -502,6 +502,20 @@ def initialisiere_datenbank():
     """)
 
     db_execute(cursor, f"""
+        CREATE TABLE IF NOT EXISTS maengel_kommentare (
+            id {id_typ} PRIMARY KEY,
+            meldung_id BIGINT NOT NULL REFERENCES maengelmeldungen(id) ON DELETE CASCADE,
+            autor TEXT NOT NULL,
+            text TEXT NOT NULL,
+            erstellt_am TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db_execute(cursor, """
+        CREATE INDEX IF NOT EXISTS maengel_kommentare_meldung_idx
+        ON maengel_kommentare (meldung_id, id)
+    """)
+
+    db_execute(cursor, f"""
         CREATE TABLE IF NOT EXISTS wehrleitungsaufgaben (
             id {id_typ} PRIMARY KEY, wehr_id BIGINT NOT NULL,
             titel TEXT NOT NULL, beschreibung TEXT NOT NULL, erstellt_von TEXT NOT NULL,
@@ -1586,7 +1600,7 @@ def startseite():
         return render_template("start.html")
 
     offene_maengel = None
-    if current_user.role in (*MAENGEL_BEARBEITER_ROLLEN, "wehrleitung"):
+    if current_user.role in MAENGEL_BEARBEITER_ROLLEN:
         sql = "SELECT COUNT(*) AS anzahl FROM maengelmeldungen m WHERE m.status <> 'Erledigt'"
         offene_maengel = int(lese_dataframe(
             sql + maengel_bearbeitungsfilter() + (" AND m.wehr_id = ?" if aktive_wehr else ""),
@@ -5989,7 +6003,7 @@ def geraet_status_wechseln(id):
     return redirect(url_for("geraet_bearbeiten", id=id))
 
 MAENGEL_MELDER_ROLLEN = (*PRUEFANSICHT_ROLLEN, "kleiderkammerwart")
-MAENGEL_BEARBEITER_ROLLEN = (*GERAETE_ROLLEN, "kleiderkammerwart")
+MAENGEL_BEARBEITER_ROLLEN = (*GERAETE_ROLLEN, "kleiderkammerwart", "wehrleitung")
 
 
 def maengel_bearbeitungsfilter():
@@ -6402,7 +6416,7 @@ def mangel_melden(id, fahrzeug=False):
 
 
 @app.route("/maengel")
-@lesend_mit_wehrleitung(*MAENGEL_BEARBEITER_ROLLEN)
+@rollen_required(*MAENGEL_BEARBEITER_ROLLEN, wehr_erforderlich=True)
 def maengel_liste():
     aktive_wehr = get_aktive_wehr_id()
     erledigt = request.args.get("status") == "erledigt"
@@ -6421,7 +6435,7 @@ def maengel_liste():
 
 
 @app.route("/maengel/<int:id>", methods=["GET", "POST"])
-@lesend_mit_wehrleitung(*MAENGEL_BEARBEITER_ROLLEN)
+@rollen_required(*MAENGEL_BEARBEITER_ROLLEN, wehr_erforderlich=True)
 def mangel_detail(id):
     aktive_wehr = get_aktive_wehr_id()
     wehr_filter = " AND m.wehr_id = ?" if aktive_wehr else ""
@@ -6448,6 +6462,17 @@ def mangel_detail(id):
                     flash("Der Versand offener E-Mails wurde angestoßen.", "success")
                 else:
                     flash("Der E-Mail-Versand ist noch nicht eingerichtet.", "danger")
+                return redirect(url_for("mangel_detail", id=id))
+            if aktion == "kommentar":
+                kommentar = request.form.get("kommentar", "").strip()
+                if not 1 <= len(kommentar) <= 2000:
+                    flash("Bitte gib einen Kommentar mit höchstens 2.000 Zeichen ein.", "danger")
+                else:
+                    db_execute(cursor, """
+                        INSERT INTO maengel_kommentare (meldung_id, autor, text) VALUES (?, ?, ?)
+                    """, (id, current_user.username, kommentar))
+                    verbindung.commit()
+                    flash("Kommentar gespeichert.", "success")
                 return redirect(url_for("mangel_detail", id=id))
             if aktion != "speichern":
                 abort(400)
@@ -6482,7 +6507,7 @@ def mangel_detail(id):
                         flash("Mängelmeldung gespeichert.", "success")
                     return redirect(url_for("mangel_detail", id=id))
         kleidungsbestand = []
-        if meldung["objektart"] == "Kleidung" and current_user.role in MAENGEL_BEARBEITER_ROLLEN:
+        if meldung["objektart"] == "Kleidung":
             db_execute(cursor, """
                 SELECT k.id, ka.bezeichnung, k.interne_nummer, k.barcode, k.groesse, k.status
                 FROM kleidung k JOIN kleidungsarten ka ON ka.id = k.kleidungsart_id
@@ -6495,13 +6520,18 @@ def mangel_detail(id):
             FROM maengel_mailversand WHERE meldung_id = ?
         """, (id,))
         mails = cursor.fetchone()
+        db_execute(cursor, """
+            SELECT autor, text, erstellt_am FROM maengel_kommentare
+            WHERE meldung_id = ? ORDER BY id
+        """, (id,))
+        kommentare = cursor.fetchall()
     finally:
         verbindung.close()
     return render_template(
         "mangel_detail.html", meldung=meldung, statuswerte=MAENGEL_STATUS, mails=mails,
         versand_konfiguriert=maengel_versand_konfiguriert(), fehler=fehler,
         fahrzeugdetails_verlinken=bool(aktive_wehr), kleidungsbestand=kleidungsbestand,
-        mangel_bearbeiten=current_user.role in MAENGEL_BEARBEITER_ROLLEN,
+        kommentare=kommentare,
     ), 409 if fehler else 200
 
 

@@ -106,7 +106,7 @@
     <div class="start-karte-links">
         <a href="{{ url_for('mangel_geraet_auswaehlen') }}" class="start-hauptlink">Mangel melden</a>
         {% if geraete_bearbeiten or kleiderkammer_zugriff or wehrleitung_zugriff %}
-            <a href="{{ url_for('maengel_liste') }}">{{ "Mängelmeldungen ansehen" if wehrleitung_zugriff else "Mängel bearbeiten" }}</a>
+            <a href="{{ url_for('maengel_liste') }}">Mängel bearbeiten</a>
         {% endif %}
     </div>
 </section>
