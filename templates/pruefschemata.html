@@ -10,11 +10,13 @@
         <p role="status">{{ meldung }}</p>
     {% endfor %}
 
+{% if geraete_bearbeiten %}
     <p>
         <a href="{{ url_for('pruefschema_neu') }}" class="nav-button" style="display:inline-block; width:auto;">
             Neues Prüfschema
         </a>
     </p>
+{% endif %}
 
     <div class="table-wrapper">
         <table class="inventar-tabelle">
@@ -34,12 +36,14 @@
                 <td>{% if schema["aktiv"] %}Ja{% else %}Nein{% endif %}</td>
                 <td>
                     <a href="{{ url_for('pruefschema_detail', id=schema['id']) }}">Öffnen</a>
+{% if geraete_bearbeiten %}
                     |
                     <a href="{{ url_for('pruefschema_bearbeiten', id=schema['id']) }}">Bearbeiten</a>
                     {% if current_user.role == 'admin' or schema.excel_wehr_id %}
                     |
                     <a href="{{ url_for('pruefschema_loeschen', id=schema.id) }}">Löschen</a>
                     {% endif %}
+{% endif %}
                 </td>
             </tr>
             {% endfor %}

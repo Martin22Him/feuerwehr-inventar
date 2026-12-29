@@ -9,9 +9,10 @@
     {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
         <p role="status">{{ meldung }}</p>
     {% endfor %}
-    <p>Hier können Prüfstellen angezeigt und neue Prüfstellen hinzugefügt werden.</p>
+    <p>Übersicht der hinterlegten Prüfstellen.</p>
 </div>
 
+{% if geraete_bearbeiten %}
 <div class="box">
     <h3>Neue Prüfstelle hinzufügen</h3>
 
@@ -29,6 +30,7 @@
         <p style="color: red;"><strong>{{ fehlermeldung }}</strong></p>
     {% endif %}
 </div>
+{% endif %}
 
 <div class="box">
     <h3>Vorhandene Prüfstellen</h3>

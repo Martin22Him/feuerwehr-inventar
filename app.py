@@ -501,6 +501,31 @@ def initialisiere_datenbank():
         )
     """)
 
+    db_execute(cursor, f"""
+        CREATE TABLE IF NOT EXISTS wehrleitungsaufgaben (
+            id {id_typ} PRIMARY KEY, wehr_id BIGINT NOT NULL,
+            titel TEXT NOT NULL, beschreibung TEXT NOT NULL, erstellt_von TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'Offen' CHECK (status IN ('Offen', 'In Bearbeitung', 'Erledigt')),
+            erstellt_am TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db_execute(cursor, f"""
+        CREATE TABLE IF NOT EXISTS aufgaben_kommentare (
+            id {id_typ} PRIMARY KEY, aufgabe_id BIGINT NOT NULL REFERENCES wehrleitungsaufgaben(id),
+            autor TEXT NOT NULL, text TEXT NOT NULL, erstellt_am TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    db_execute(cursor, f"""
+        CREATE TABLE IF NOT EXISTS aufgaben_mailversand (
+            id {id_typ} PRIMARY KEY, aufgabe_id BIGINT NOT NULL REFERENCES wehrleitungsaufgaben(id),
+            email TEXT NOT NULL, versuche INTEGER NOT NULL DEFAULT 0,
+            gesperrt_bis BIGINT NOT NULL DEFAULT 0, gesendet_am BIGINT,
+            UNIQUE (aufgabe_id, email)
+        )
+    """)
+    db_execute(cursor, "CREATE INDEX IF NOT EXISTS aufgaben_wehr_idx ON wehrleitungsaufgaben (wehr_id, id)")
+    db_execute(cursor, "CREATE INDEX IF NOT EXISTS kommentare_aufgabe_idx ON aufgaben_kommentare (aufgabe_id, id)")
+
     if USING_POSTGRES:
         db_execute(cursor, "ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT")
         db_execute(cursor, """
@@ -569,8 +594,8 @@ def load_user(user_id):
 
 GERAETE_ROLLEN = ("admin", "geraetewart")
 KLEIDERKAMMER_ROLLEN = ("admin", "kleiderkammerwart")
-PRUEFANSICHT_ROLLEN = (*GERAETE_ROLLEN, "benutzer", "user")
-BENUTZERROLLEN = ("admin", "geraetewart", "kleiderkammerwart", "benutzer")
+PRUEFANSICHT_ROLLEN = (*GERAETE_ROLLEN, "wehrleitung", "benutzer", "user")
+BENUTZERROLLEN = ("admin", "geraetewart", "kleiderkammerwart", "wehrleitung", "benutzer")
 
 
 def rollen_required(*rollen, wehr_erforderlich=False):
@@ -580,7 +605,7 @@ def rollen_required(*rollen, wehr_erforderlich=False):
             if not current_user.is_authenticated:
                 return login_manager.unauthorized()
 
-            if current_user.role not in rollen:
+            if current_user.role not in rollen or not current_user.is_active:
                 abort(403)
 
             if wehr_erforderlich and current_user.role != "admin" and not current_user.wehr_id:
@@ -601,6 +626,18 @@ def geraetewart_required(f):
 
 def kleiderkammer_required(f):
     return rollen_required(*KLEIDERKAMMER_ROLLEN, wehr_erforderlich=True)(f)
+
+
+def lesend_mit_wehrleitung(*rollen):
+    def decorator(f):
+        @rollen_required(*rollen, "wehrleitung", wehr_erforderlich=True)
+        @wraps(f)
+        def nur_lesend(*args, **kwargs):
+            if current_user.role == "wehrleitung" and request.method not in ("GET", "HEAD"):
+                abort(403)
+            return f(*args, **kwargs)
+        return nur_lesend
+    return decorator
 
 
 def pruefansicht_required(f):
@@ -942,14 +979,17 @@ def inject_navigation_context():
     if current_user.is_authenticated:
         wehr_zugriff = current_user.role == "admin" or bool(current_user.wehr_id)
         geraete_bearbeiten = wehr_zugriff and current_user.role in GERAETE_ROLLEN
+        wehrleitung_zugriff = wehr_zugriff and current_user.role == "wehrleitung"
         return {
             "geraete_bearbeiten": geraete_bearbeiten,
+            "geraete_ansehen": geraete_bearbeiten or wehrleitung_zugriff,
+            "wehrleitung_zugriff": wehrleitung_zugriff,
             "kleiderkammer_zugriff": wehr_zugriff and current_user.role in KLEIDERKAMMER_ROLLEN,
             "pruefungen_ansehen": wehr_zugriff and current_user.role in PRUEFANSICHT_ROLLEN,
-            "alle_wehren": lade_alle_wehren(),
+            "alle_wehren": lade_alle_wehren() if current_user.role == "admin" else [],
             "aktive_wehr_id": get_aktive_wehr_id(),
             "aktive_wehr_name": get_aktive_wehr_name(),
-            "nav_fahrzeuge": lade_fahrzeuge_fuer_aktuelle_wehr() if geraete_bearbeiten else [],
+            "nav_fahrzeuge": lade_fahrzeuge_fuer_aktuelle_wehr() if geraete_bearbeiten or wehrleitung_zugriff else [],
         }
 
     return {
@@ -1072,6 +1112,8 @@ def benutzer_neu():
 
             try:
                 email = normalisierte_benutzer_email()
+                if role == "wehrleitung" and is_active and not email:
+                    raise ValueError("Für eine aktive Wehrleitung ist eine E-Mail-Adresse erforderlich.")
                 sperre_maengel_empfaenger_wehr(cursor, role, email, is_active, wehr_id)
                 db_execute(cursor, """
                     INSERT INTO users (username, password_hash, role, is_active, wehr_id, email)
@@ -1153,6 +1195,8 @@ def benutzer_bearbeiten(id):
 
         try:
             email = normalisierte_benutzer_email() if "email" in request.form else benutzer["email"]
+            if role == "wehrleitung" and is_active and not email:
+                raise ValueError("Für eine aktive Wehrleitung ist eine E-Mail-Adresse erforderlich.")
             sperre_maengel_empfaenger_wehr(cursor, role, email, is_active, wehr_id)
             db_execute(cursor, """
                 UPDATE users
@@ -1305,7 +1349,7 @@ def pruefschema_zugriff(cursor, schema_id):
 
 @app.route("/pruefschemata")
 @login_required
-@geraetewart_required
+@lesend_mit_wehrleitung(*GERAETE_ROLLEN)
 def pruefschemata_liste():
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
@@ -1358,7 +1402,7 @@ def pruefschema_neu():
 
 @app.route("/pruefschemata/<int:id>")
 @login_required
-@geraetewart_required
+@lesend_mit_wehrleitung(*GERAETE_ROLLEN)
 def pruefschema_detail(id):
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
@@ -1542,7 +1586,7 @@ def startseite():
         return render_template("start.html")
 
     offene_maengel = None
-    if current_user.role in MAENGEL_BEARBEITER_ROLLEN:
+    if current_user.role in (*MAENGEL_BEARBEITER_ROLLEN, "wehrleitung"):
         sql = "SELECT COUNT(*) AS anzahl FROM maengelmeldungen m WHERE m.status <> 'Erledigt'"
         offene_maengel = int(lese_dataframe(
             sql + maengel_bearbeitungsfilter() + (" AND m.wehr_id = ?" if aktive_wehr else ""),
@@ -1682,7 +1726,7 @@ def exportiere_geraete_excel(daten):
 @app.route("/geraete")
 @app.route("/geraete/lager", defaults={"lager": True}, endpoint="geraetelager")
 @app.route("/atemschutz", defaults={"atemschutz": True}, endpoint="atemschutz")
-@geraetewart_required
+@lesend_mit_wehrleitung(*GERAETE_ROLLEN)
 def geraete(lager=False, atemschutz=False):
     df = lade_geraete_aus_db()
 
@@ -2008,7 +2052,7 @@ def geraet_pruefplanung(id):
 
 
 @app.route("/geraete/ausser-dienst")
-@geraetewart_required
+@lesend_mit_wehrleitung(*GERAETE_ROLLEN)
 def geraete_ausser_dienst():
     df = lade_geraete_aus_db()
 
@@ -2193,7 +2237,7 @@ def prueftermine():
 
 
 @app.route("/fahrzeug/<name>")
-@geraetewart_required
+@lesend_mit_wehrleitung(*GERAETE_ROLLEN)
 def fahrzeug(name):
     aktive_wehr = get_aktive_wehr_id()
 
@@ -2325,7 +2369,7 @@ def fahrzeug_neu():
     )
 
 @app.route("/fahrzeuge")
-@geraetewart_required
+@lesend_mit_wehrleitung(*GERAETE_ROLLEN)
 def fahrzeuge_verwalten():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -2358,7 +2402,7 @@ def fahrzeuge_verwalten():
     return render_template("fahrzeuge_verwalten.html", fahrzeuge=fahrzeuge)
 
 @app.route("/mitglieder")
-@kleiderkammer_required
+@lesend_mit_wehrleitung(*KLEIDERKAMMER_ROLLEN)
 def mitglieder():
     aktive_wehr = get_aktive_wehr_id()
     inaktiv = request.args.get("status") == "inaktiv"
@@ -3169,7 +3213,7 @@ def mitglied_abzeichen_zurueckgeben(id):
 
 
 @app.route("/mitglieder/<int:id>")
-@kleiderkammer_required
+@lesend_mit_wehrleitung(*KLEIDERKAMMER_ROLLEN)
 def mitglied_detail(id):
     aktive_wehr = get_aktive_wehr_id()
     bereich = request.args.get("bereich", "Einsatzkleidung")
@@ -4715,7 +4759,7 @@ def kleidung_aus_waesche_zurueck(id):
     )
 
 @app.route("/kleidung")
-@kleiderkammer_required
+@lesend_mit_wehrleitung(*KLEIDERKAMMER_ROLLEN)
 def kleidung():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -4882,7 +4926,7 @@ def kleidung():
     )
 
 @app.route("/kleidung/dienstgradabzeichen", methods=["GET", "POST"])
-@kleiderkammer_required
+@lesend_mit_wehrleitung(*KLEIDERKAMMER_ROLLEN)
 def dienstgradabzeichen():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -5483,7 +5527,7 @@ def kleidung_aussondern(id):
     )
 
 @app.route("/kleidung/ausgesondert")
-@kleiderkammer_required
+@lesend_mit_wehrleitung(*KLEIDERKAMMER_ROLLEN)
 def kleidung_ausgesondert():
     aktive_wehr = get_aktive_wehr_id()
 
@@ -5967,26 +6011,60 @@ def maengel_versand_konfiguriert():
 
 
 def maengel_mails_senden(meldung_id):
+    pruefsoftware_mails_senden("maengel", meldung_id)
+
+
+def aufgaben_mails_senden(aufgabe_id):
+    pruefsoftware_mails_senden("aufgaben", aufgabe_id)
+
+
+def pruefsoftware_mails_senden(art, objekt_id):
     if not maengel_versand_konfiguriert():
         return
 
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
     try:
-        db_execute(cursor, """
-            SELECT v.id, v.email, m.geraet_name, m.interne_nummer, m.objektart, m.beschreibung
-            FROM maengel_mailversand v
-            JOIN maengelmeldungen m ON m.id = v.meldung_id
-            WHERE v.meldung_id = ? AND v.gesendet_am IS NULL
-            ORDER BY v.id
-        """, (meldung_id,))
+        app_url = os.environ["MAENGEL_APP_URL"].strip().rstrip("/")
+        if art == "maengel":
+            tabelle = "maengel_mailversand"
+            subject = "Neue Mängelmeldung in der Feuerwehr-Inventarsoftware"
+            link = f"{app_url}/maengel/{objekt_id}"
+            db_execute(cursor, """
+                SELECT v.id, v.email, m.geraet_name, m.interne_nummer, m.objektart, m.beschreibung
+                FROM maengel_mailversand v JOIN maengelmeldungen m ON m.id = v.meldung_id
+                WHERE v.meldung_id = ? AND v.gesendet_am IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM users u WHERE u.wehr_id = m.wehr_id
+                        AND LOWER(TRIM(u.email)) = LOWER(TRIM(v.email))
+                        AND LOWER(CAST(u.is_active AS TEXT)) IN ('true', 't', '1')
+                        AND (u.role = 'wehrleitung' OR u.role = CASE WHEN m.objektart = 'Kleidung'
+                            THEN 'kleiderkammerwart' ELSE 'geraetewart' END)
+                  )
+                ORDER BY v.id
+            """, (objekt_id,))
+        else:
+            tabelle = "aufgaben_mailversand"
+            subject = "Neue Aufgabe für die Wehrleitung"
+            link = f"{app_url}/wehrleitung/aufgaben/{objekt_id}"
+            db_execute(cursor, """
+                SELECT v.id, v.email, a.titel, a.beschreibung
+                FROM aufgaben_mailversand v JOIN wehrleitungsaufgaben a ON a.id = v.aufgabe_id
+                WHERE v.aufgabe_id = ? AND v.gesendet_am IS NULL
+                  AND EXISTS (
+                      SELECT 1 FROM users u WHERE u.wehr_id = a.wehr_id AND u.role = 'wehrleitung'
+                        AND LOWER(TRIM(u.email)) = LOWER(TRIM(v.email))
+                        AND LOWER(CAST(u.is_active AS TEXT)) IN ('true', 't', '1')
+                  )
+                ORDER BY v.id
+            """, (objekt_id,))
         jobs = cursor.fetchall()
         verbindung.commit()
         for job in jobs:
             jetzt = int(time())
             sperre = jetzt + 120
-            db_execute(cursor, """
-                UPDATE maengel_mailversand
+            db_execute(cursor, f"""
+                UPDATE {tabelle}
                 SET gesperrt_bis = ?, versuche = versuche + 1
                 WHERE id = ? AND gesendet_am IS NULL AND gesperrt_bis <= ?
             """, (sperre, job["id"], jetzt))
@@ -5995,24 +6073,26 @@ def maengel_mails_senden(meldung_id):
             if not beansprucht:
                 continue
 
-            link = f"{os.environ['MAENGEL_APP_URL'].strip().rstrip('/')}/maengel/{meldung_id}"
+            if art == "maengel":
+                text = (
+                    f"Ein Mangel wurde gemeldet: {job['objektart']} {job['geraet_name']}.\n"
+                    f"Kennung: {job['interne_nummer'] or '–'}\n\n"
+                    f"Beschreibung:\n{job['beschreibung']}\n\nMeldung öffnen: {link}"
+                )
+            else:
+                text = f"Neue Aufgabe: {job['titel']}\n\n{job['beschreibung']}\n\nAufgabe öffnen: {link}"
             try:
                 antwort = requests.post(
                     "https://api.resend.com/emails",
                     headers={
                         "Authorization": f"Bearer {os.environ['RESEND_API_KEY'].strip()}",
-                        "Idempotency-Key": f"feuerwehr-maengel-mail-{job['id']}",
+                        "Idempotency-Key": f"feuerwehr-{art}-mail-{job['id']}",
                     },
                     json={
                         "from": os.environ["MAENGEL_MAIL_ABSENDER"].strip(),
                         "to": [job["email"]],
-                        "subject": "Neue Mängelmeldung in der Feuerwehr-Inventarsoftware",
-                        "text": (
-                            f"Ein Mangel wurde gemeldet: {job['objektart']} {job['geraet_name']}.\n"
-                            f"Kennung: {job['interne_nummer'] or '–'}\n\n"
-                            f"Beschreibung:\n{job['beschreibung']}\n\n"
-                            f"Meldung öffnen: {link}"
-                        ),
+                        "subject": subject,
+                        "text": text,
                     },
                     timeout=(3, 10),
                 )
@@ -6020,15 +6100,15 @@ def maengel_mails_senden(meldung_id):
             except requests.RequestException:
                 gesendet = False
 
-            db_execute(cursor, """
-                UPDATE maengel_mailversand
+            db_execute(cursor, f"""
+                UPDATE {tabelle}
                 SET gesendet_am = ?, gesperrt_bis = 0
                 WHERE id = ? AND gesperrt_bis = ?
             """, (int(time()) if gesendet else None, job["id"], sperre))
             verbindung.commit()
     except (sqlite3.DatabaseError, PsycopgError):
         verbindung.rollback()
-        app.logger.exception("E-Mail-Versand für Mängelmeldung %s konnte nicht bearbeitet werden", meldung_id)
+        app.logger.exception("E-Mail-Versand für %s %s fehlgeschlagen", art, objekt_id)
     finally:
         verbindung.close()
 
@@ -6059,10 +6139,121 @@ def speichere_mangel(verbindung, cursor, schluessel, wehr_id, objekt_id, name, k
         ORDER BY LOWER(email)
     """ + limit, (meldung_id, wehr_id, rolle))
     hat_empfaenger = cursor.rowcount > 0
+    db_execute(cursor, """
+        INSERT INTO maengel_mailversand (meldung_id, email)
+        SELECT ?, MIN(TRIM(u.email)) FROM users u
+        WHERE u.wehr_id = ? AND u.role = 'wehrleitung'
+          AND LOWER(CAST(u.is_active AS TEXT)) IN ('true', 't', '1')
+          AND u.email IS NOT NULL AND TRIM(u.email) <> ''
+          AND NOT EXISTS (
+              SELECT 1 FROM maengel_mailversand v
+              WHERE v.meldung_id = ? AND LOWER(TRIM(v.email)) = LOWER(TRIM(u.email))
+          )
+        GROUP BY LOWER(TRIM(u.email))
+    """, (meldung_id, wehr_id, meldung_id))
+    hat_empfaenger = hat_empfaenger or cursor.rowcount > 0
     verbindung.commit()
     if hat_empfaenger and maengel_versand_konfiguriert():
         maengel_versand_pool.submit(maengel_mails_senden, meldung_id)
     flash("Deine Mängelmeldung wurde gespeichert.", "success")
+
+
+AUFGABEN_STATUS = ("Offen", "In Bearbeitung", "Erledigt")
+
+
+@app.route("/wehrleitung", methods=["GET", "POST"])
+@rollen_required("wehrleitung", wehr_erforderlich=True)
+def wehrleitung():
+    wehr_id = current_user.wehr_id
+    titel = ""
+    beschreibung = ""
+    fehler = None
+    verbindung = hole_db_verbindung()
+    try:
+        cursor = verbindung.cursor()
+        if request.method == "POST":
+            titel = request.form.get("titel", "").strip()
+            beschreibung = request.form.get("beschreibung", "").strip()
+            if not (1 <= len(titel) <= 160 and 1 <= len(beschreibung) <= 4000):
+                fehler = "Bitte gib einen Titel und eine Beschreibung ein."
+            else:
+                db_execute(cursor, """
+                    INSERT INTO wehrleitungsaufgaben (wehr_id, titel, beschreibung, erstellt_von)
+                    VALUES (?, ?, ?, ?) RETURNING id
+                """, (wehr_id, titel, beschreibung, current_user.username))
+                aufgabe_id = cursor.fetchone()["id"]
+                db_execute(cursor, """
+                    INSERT INTO aufgaben_mailversand (aufgabe_id, email)
+                    SELECT ?, MIN(TRIM(email)) FROM users
+                    WHERE wehr_id = ? AND role = 'wehrleitung'
+                      AND LOWER(CAST(is_active AS TEXT)) IN ('true', 't', '1')
+                      AND email IS NOT NULL AND TRIM(email) <> ''
+                    GROUP BY LOWER(TRIM(email))
+                """, (aufgabe_id, wehr_id))
+                hat_empfaenger = cursor.rowcount > 0
+                verbindung.commit()
+                if hat_empfaenger and maengel_versand_konfiguriert():
+                    maengel_versand_pool.submit(aufgaben_mails_senden, aufgabe_id)
+                return redirect(url_for("wehrleitung_aufgabe", id=aufgabe_id))
+        db_execute(cursor, """
+            SELECT id, titel, status, erstellt_am FROM wehrleitungsaufgaben
+            WHERE wehr_id = ?
+            ORDER BY CASE status WHEN 'Erledigt' THEN 1 ELSE 0 END, id DESC
+        """, (wehr_id,))
+        aufgaben = cursor.fetchall()
+    finally:
+        verbindung.close()
+    return render_template("wehrleitung.html", aufgaben=aufgaben, titel=titel,
+                           beschreibung=beschreibung, fehler=fehler), 400 if fehler else 200
+
+
+@app.route("/wehrleitung/aufgaben/<int:id>", methods=["GET", "POST"])
+@rollen_required("wehrleitung", wehr_erforderlich=True)
+def wehrleitung_aufgabe(id):
+    wehr_id = current_user.wehr_id
+    verbindung = hole_db_verbindung()
+    try:
+        cursor = verbindung.cursor()
+        db_execute(cursor, "SELECT * FROM wehrleitungsaufgaben WHERE id = ? AND wehr_id = ?", (id, wehr_id))
+        aufgabe = cursor.fetchone()
+        if not aufgabe:
+            abort(404)
+        if request.method == "POST":
+            aktion = request.form.get("aktion")
+            if aktion == "status":
+                status = request.form.get("status")
+                if status not in AUFGABEN_STATUS:
+                    abort(400)
+                db_execute(cursor, "UPDATE wehrleitungsaufgaben SET status = ? WHERE id = ? AND wehr_id = ?",
+                           (status, id, wehr_id))
+            elif aktion == "kommentar":
+                text = request.form.get("kommentar", "").strip()
+                if not 1 <= len(text) <= 2000:
+                    abort(400)
+                db_execute(cursor, """
+                    INSERT INTO aufgaben_kommentare (aufgabe_id, autor, text) VALUES (?, ?, ?)
+                """, (id, current_user.username, text))
+            elif aktion == "mail_wiederholen" and maengel_versand_konfiguriert():
+                maengel_versand_pool.submit(aufgaben_mails_senden, id)
+            else:
+                abort(400)
+            verbindung.commit()
+            return redirect(url_for("wehrleitung_aufgabe", id=id))
+        db_execute(cursor, """
+            SELECT autor, text, erstellt_am FROM aufgaben_kommentare
+            WHERE aufgabe_id = ? ORDER BY id
+        """, (id,))
+        kommentare = cursor.fetchall()
+        db_execute(cursor, """
+            SELECT COUNT(*) AS gesamt, COUNT(gesendet_am) AS gesendet
+            FROM aufgaben_mailversand WHERE aufgabe_id = ?
+        """, (id,))
+        mails = cursor.fetchone()
+        return render_template("wehrleitung_aufgabe.html", aufgabe=aufgabe, kommentare=kommentare,
+                               statuswerte=AUFGABEN_STATUS, mails=mails,
+                               versand_konfiguriert=maengel_versand_konfiguriert())
+    finally:
+        verbindung.close()
 
 
 @app.route("/maengel/melden")
@@ -6211,7 +6402,7 @@ def mangel_melden(id, fahrzeug=False):
 
 
 @app.route("/maengel")
-@rollen_required(*MAENGEL_BEARBEITER_ROLLEN, wehr_erforderlich=True)
+@lesend_mit_wehrleitung(*MAENGEL_BEARBEITER_ROLLEN)
 def maengel_liste():
     aktive_wehr = get_aktive_wehr_id()
     erledigt = request.args.get("status") == "erledigt"
@@ -6230,7 +6421,7 @@ def maengel_liste():
 
 
 @app.route("/maengel/<int:id>", methods=["GET", "POST"])
-@rollen_required(*MAENGEL_BEARBEITER_ROLLEN, wehr_erforderlich=True)
+@lesend_mit_wehrleitung(*MAENGEL_BEARBEITER_ROLLEN)
 def mangel_detail(id):
     aktive_wehr = get_aktive_wehr_id()
     wehr_filter = " AND m.wehr_id = ?" if aktive_wehr else ""
@@ -6291,7 +6482,7 @@ def mangel_detail(id):
                         flash("Mängelmeldung gespeichert.", "success")
                     return redirect(url_for("mangel_detail", id=id))
         kleidungsbestand = []
-        if meldung["objektart"] == "Kleidung":
+        if meldung["objektart"] == "Kleidung" and current_user.role in MAENGEL_BEARBEITER_ROLLEN:
             db_execute(cursor, """
                 SELECT k.id, ka.bezeichnung, k.interne_nummer, k.barcode, k.groesse, k.status
                 FROM kleidung k JOIN kleidungsarten ka ON ka.id = k.kleidungsart_id
@@ -6310,6 +6501,7 @@ def mangel_detail(id):
         "mangel_detail.html", meldung=meldung, statuswerte=MAENGEL_STATUS, mails=mails,
         versand_konfiguriert=maengel_versand_konfiguriert(), fehler=fehler,
         fahrzeugdetails_verlinken=bool(aktive_wehr), kleidungsbestand=kleidungsbestand,
+        mangel_bearbeiten=current_user.role in MAENGEL_BEARBEITER_ROLLEN,
     ), 409 if fehler else 200
 
 
@@ -6799,7 +6991,7 @@ def pruefprotokoll_pdf_oeffnen(id):
     return redirect(signed_url)
 
 @app.route("/barcode_suche")
-@geraetewart_required
+@lesend_mit_wehrleitung(*GERAETE_ROLLEN)
 def barcode_suche():
     barcode = request.args.get("barcode", "").strip()
     aktive_wehr = get_aktive_wehr_id()
@@ -7010,7 +7202,7 @@ def pruefverwaltung_loeschen(id, typ):
 
 @app.route("/pruefstellen", methods=["GET", "POST"])
 @login_required
-@geraetewart_required
+@lesend_mit_wehrleitung(*GERAETE_ROLLEN)
 def pruefstellen_verwalten():
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
