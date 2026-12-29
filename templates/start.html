@@ -142,33 +142,35 @@
     </div>
 </div>
 
-    <h4>Nächste Prüfungen</h4>
-
+    <h4>Nächste Prüfungen und Verfallsdaten</h4>
+    <p>Überfällige Termine und die nächsten drei Monate. Pro Gerät zählt der früheste Termin.</p>
+    {% if naechste_pruefungen %}
     <div class="table-wrapper">
         <table class="inventar-tabelle">
-            <tr>
-                <th>Interne Nummer</th>
-                <th>Name</th>
-                <th>Fahrzeug</th>
-                <th>Fachnummer</th>
-                <th>Ablaufdatum</th>
-                <th>Details</th>
-            </tr>
-
+            <thead><tr>
+                <th>Gerät</th>
+                <th>Standort</th>
+                <th>Anlass</th>
+                <th>Fällig am</th>
+            </tr></thead>
+            <tbody>
             {% for item in naechste_pruefungen %}
             <tr>
-                <td>{{ item["interne_nummer"] }}</td>
-                <td>{{ item["name"] }}</td>
-                <td>{{ item["fahrzeug"] }}</td>
-                <td>{{ item["fachnummer"] }}</td>
-                <td>{{ item["ablaufdatum"] }}</td>
-                <td>
-                    <a href="/geraet/{{ item['id'] }}">Details</a>
-                </td>
+                <td><a href="{{ url_for('geraet_detail', id=item.id) }}">{{ item.name }}</a>
+                    {% if item.interne_nummer %}<br><small>Nr. {{ item.interne_nummer }}</small>{% endif %}</td>
+                <td>{{ item.fahrzeug or '—' }}{% if item.fachnummer %}<br><small>{{ item.fachnummer }}</small>{% endif %}</td>
+                <td>{% for art, text in item.anlaesse %}
+                    <div><strong>{{ art }}</strong>{% if text %} · {{ text }}{% endif %}</div>
+                    {% endfor %}</td>
+                <td><time datetime="{{ item.datum.isoformat() }}">{{ item.datum.strftime('%d.%m.%Y') }}</time></td>
             </tr>
             {% endfor %}
+            </tbody>
         </table>
     </div>
+    {% else %}
+    <p>In diesem Zeitraum sind keine Prüfungen oder Verfallsdaten fällig.</p>
+    {% endif %}
 </div>
 
 {% endif %}

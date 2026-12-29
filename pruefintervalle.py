@@ -45,7 +45,11 @@ def naechste_faelligkeit(regel):
     zuletzt = iso_pruefdatum(regel["letzte_pruefung"])
     if not monate or not zuletzt:
         return None
-    jahr, monat = divmod(zuletzt.year * 12 + zuletzt.month - 1 + monate, 12)
+    return addiere_kalendermonate(zuletzt, monate)
+
+
+def addiere_kalendermonate(datum, monate):
+    jahr, monat = divmod(datum.year * 12 + datum.month - 1 + monate, 12)
     if jahr > 9999:
         return None
-    return date(jahr, monat + 1, min(zuletzt.day, monthrange(jahr, monat + 1)[1]))
+    return date(jahr, monat + 1, min(datum.day, monthrange(jahr, monat + 1)[1]))
