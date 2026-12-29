@@ -83,6 +83,10 @@
 
     <h1>Kleidungsstück anlegen</h1>
 
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ meldung }}</p>
+    {% endfor %}
+
     <form method="POST">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 
@@ -135,7 +139,7 @@
                             <option value="{{ art['id'] }}">
                                 {{ art["bereich"] }}
                                 –
-                                {{ art["bezeichnung"] }}
+                                {{ art["bezeichnung"] }}{% if current_user.role == "admin" and art.wehr_name %} · {{ art.wehr_name }}{% endif %}
                             </option>
 
                         {% endfor %}

@@ -76,6 +76,10 @@
                 <li>Wähle die XLSX-Datei und klicke <strong>Vorschau öffnen</strong>. Kontrolliere Hinweise und markierte Zeilen. Ordne im Vorlagenmodus Standorte zu oder wähle <strong>Neu anlegen</strong> für einen neuen Standort. Ein neuer Standort mit dem Namen „Lager“ wird als Gerätelager angelegt.</li>
                 <li>Klicke <strong>Ausgewählte Geräte übernehmen</strong>. Öffne anschließend stichprobenartig die Gerätedetails und kontrolliere Standort, Prüfregeln und Verfallsdatum.</li>
             </ol>
+            <h4>Beispiel für ein neues Fahrzeug</h4>
+            <p>Trage pro Gerätezeile den Fahrzeugnamen als Standort, das Fach und die Anzahl ein. Nutze für dasselbe Fahrzeug überall dieselbe Schreibweise. Trage Barcodes als Text ein, damit führende Nullen erhalten bleiben. Hat das Fahrzeug bereits einen Eintrag, wähle ihn in der Vorschau aus.</p>
+            <h4>Bestehende Prüfdaten gesammelt nachtragen</h4>
+            <p>Beginne mit einem Export der Zielwehr und belasse Geräte-ID und Wehr in jeder Zeile. Trage je Regel das tatsächliche letzte Prüfdatum ein. Ein eigenständiges Verfallsdatum gehört in das Feld <strong>Verfallsdatum</strong>. Prüfe vor dem Speichern die Hinweise zu fehlenden oder doppelten Geräte-IDs. Zeilen mit einem Zuordnungsfehler sind in der Vorschau gesperrt.</p>
             <a href="{{ url_for('geraete_excel_vorlage') }}">Excel-Importvorlage herunterladen</a>
         </article>
         {% endif %}
@@ -101,6 +105,7 @@
                 <li>Trage die Angaben in der passenden Prüfregel ein. Bei mehreren Regeln kann jede ein eigenes Intervall und ein eigenes letztes Prüfdatum haben.</li>
                 <li>Speichere die Prüfplanung und kontrolliere die nächste Fälligkeit. Beim Bearbeiten des Geräts kannst du im Feld <strong>Verwendbar bis</strong> das Verfallsdatum hinterlegen.</li>
             </ol>
+            <p><strong>Beispiel</strong> Für eine Vollmaske können eine Halbjahresprüfung und eine Sechsjahresprüfung hinterlegt sein. Trage für jede Regel ihr eigenes Datum ein. Wenn du später nur die Halbjahresprüfung erfasst, wähle genau diese Regel. Fehlt bei einer wiederkehrenden Regel das letzte Datum, erscheint sie unter <strong>Letztes Prüfdatum fehlt</strong>.</p>
         </article>
         <article class="handbuch-anleitung" data-suchbegriffe="Rücklauf aus Prüfung Prüfprotokoll PDF Nachweis extern intern Barcode Sammelliste Scan">
             <h3>Geräte in Prüfung setzen und zurückbuchen</h3>
@@ -110,6 +115,7 @@
                 <li>Wähle bei mehreren Regeln die durchgeführte Prüfung und klicke <strong>Prüfregel laden</strong>. Das Formular zeigt die zur Regel hinterlegten Prüfpunkte, sofern diese vorhanden sind. Andernfalls kannst du ein verfügbares Prüfschema auswählen.</li>
                 <li>Trage Prüfdatum, Prüfstelle und Ergebnis ein, bewerte die angezeigten Prüfpunkte und klicke <strong>Prüfung abschließen &amp; Protokoll speichern</strong>. Das gespeicherte Protokoll kannst du über die Gerätedetails öffnen.</li>
             </ol>
+            <p>Bei einer externen Prüfung übernimmst du Datum und Ergebnis von der Prüfstelle. Bei einer internen Prüfung dokumentierst du die Bewertung der angezeigten Prüfpunkte und ergänzt bei Bedarf Bemerkungen. Wenn eine wiederkehrende Regel bestanden ist, berechnet die Software daraus deren nächste Fälligkeit.</p>
         </article>
         {% endif %}
         {% if geraete_bearbeiten or wehrleitung_zugriff %}
@@ -140,6 +146,9 @@
                 <li>Bei <strong>Kleidung</strong> wählst du eine Kleidungsart oder gibst ein anderes Stück ein. Eine interne Nummer oder ein Barcode hilft bei der Zuordnung.</li>
                 <li>Beschreibe, was aufgefallen ist, und klicke <strong>Mangel melden</strong>. Warte auf die Bestätigung, dass die Meldung gespeichert wurde.</li>
             </ol>
+            {% if pruefungen_ansehen %}
+            <p><strong>Beispiel</strong> Für einen beschädigten Kupplungsschlüssel wählst du <strong>Gerät</strong> und vergleichst Standort, interne Nummer oder Barcode der Treffer. Für ein defektes Rücklicht wählst du <strong>Fahrzeug</strong> und beschreibst im Text, welche Leuchte betroffen ist.</p>
+            {% endif %}
         </article>
         {% if geraete_bearbeiten or kleiderkammer_zugriff or wehrleitung_zugriff %}
         <article class="handbuch-anleitung" data-suchbegriffe="Kommentar kommentieren Status offen erledigt Benachrichtigung Mail bearbeiten">
@@ -149,6 +158,7 @@
                 <li>Setze den Status, ergänze bei Bedarf eine Bearbeitungsnotiz und klicke <strong>Änderungen speichern</strong>.</li>
                 <li>Für Rückfragen oder Zwischenstände schreibe unter <strong>Kommentare</strong> einen Eintrag und klicke <strong>Kommentar speichern</strong>.</li>
             </ol>
+            <p>Setze den Status auf <strong>In Bearbeitung</strong>, wenn du die Bearbeitung übernimmst, und auf <strong>Erledigt</strong>, wenn der Mangel abgearbeitet ist. Erledigte Einträge findest du über den entsprechenden Filter der Meldungsliste.</p>
         </article>
         {% endif %}
     </section>
@@ -169,7 +179,19 @@
                 <li>Wähle die XLSX-Datei und klicke <strong>Vorschau anzeigen</strong>. Prüfe die Zielwehr und entscheide bei Konflikten, ob du den vorhandenen Eintrag behältst, aktualisierst oder, falls angeboten, ersetzt. Beim Aktualisieren bleiben zugeordnete Kleidungsstücke erhalten.</li>
                 <li>Klicke <strong>In die Datenbank übernehmen</strong>. Bei neu angelegten Mitgliedern findest du die vorgesehenen Einträge zur Grundausstattung im Spind.</li>
             </ol>
+            <p><strong>Beispiel</strong> Ein freier Spind zwischen zwei belegten Spinden bekommt seine eigene Zeile mit der Spindnummer, ohne Mitgliedsnamen. Bei einem bereits erfassten Mitglied kannst du <strong>Vorhandenen Datensatz aktualisieren</strong> wählen, wenn die Daten aus Excel übernommen werden sollen und die Kleidung zugeordnet bleiben soll. Prüfe vor einem vollständigen Ersatz die Hinweise zu den bisherigen Zuordnungen.</p>
             <a href="{{ url_for('mitglieder_excel') }}">Zum Mitgliederimport und Spaltenaufbau</a>
+        </article>
+        <article class="handbuch-anleitung" data-suchbegriffe="neue Kleidungsart Mütze Mützen Bestellung Bestand Katalog Standardausstattung Zusatzkleidung neu anlegen Ausgabe">
+            <h3>Neue Kleidungsart anlegen und Bestand erfassen</h3>
+            <ol>
+                <li>Öffne <strong>Kleiderkammer → Kleidung → Kleidungsart anlegen</strong>. Bei einem Admin-Konto wählst du vorher oben die Wehr aus.</li>
+                <li>Gib als Bezeichnung zum Beispiel <strong>Mütze</strong> ein und wähle <strong>Einsatzkleidung</strong> oder <strong>Ausgehuniform</strong>. Die neue Art steht in dieser Wehr zur Auswahl.</li>
+                <li>Aktiviere <strong>Als Standardausstattung festlegen</strong>, wenn künftige neue Mitglieder der Wehr automatisch einen vorgesehenen Eintrag dafür bekommen sollen. Für einzelne Ausgaben kannst du die Art beim Mitglied als Zusatzkleidung hinzufügen. Die Auswahl der Grundausstattung findest du später über <strong>Standardausstattung</strong>.</li>
+                <li>Speichere die Kleidungsart. Öffne anschließend <strong>Kleidungsstück anlegen</strong>, wähle <strong>Mütze</strong> und erfasse das tatsächliche Stück mit den vorhandenen Angaben wie Größe, Hersteller oder Kennzeichnung. Es erscheint im Bestand als <strong>Verfügbar</strong>.</li>
+                <li>Wähle für eine Ausgabe im Bestand beim Stück <strong>Ausgeben</strong> und ordne es dem Mitglied zu.</li>
+            </ol>
+            <a href="{{ url_for('kleidungsart_neu') }}">Kleidungsart anlegen</a>
         </article>
         <article class="handbuch-anleitung" data-suchbegriffe="Zusatzkleidung hinzufügen Ausgabe Ausgeben Entfernen Rückgabe Waschgang Wäschezähler Einsatzjacke Einsatzhose TH Brand">
             <h3>Kleidung ausgeben, zurücknehmen und zur Wäsche buchen</h3>
@@ -182,6 +204,7 @@
         <article class="handbuch-anleitung" data-suchbegriffe="Dienstgrad Abzeichen Beförderung Paar Rückbuchung Bestand">
             <h3>Eine Beförderung erfassen</h3>
             <p>Wähle beim Mitglied unter <strong>Dienstgrad</strong> den neuen Grad und trage die ausgegebenen Paare ein. Ein Paar besteht aus zwei Abzeichen. Mit <strong>Dienstgrad und Ausgabe speichern</strong> wird der Wechsel gebucht und der Bestand entsprechend angepasst.</p>
+            <p><strong>Beispiel</strong> Bei einer Beförderung vom Löschmeister zum Hauptlöschmeister buchst du die Paare für den neuen Dienstgrad. Die bisher zugeordneten Paare werden dem alten Dienstgradbestand wieder zugerechnet. Werden drei Paare neu ausgegeben, trägst du <strong>3</strong> ein.</p>
         </article>
         <article class="handbuch-anleitung" data-suchbegriffe="Spindwechsel Austritt inaktiv Mitglied Räumen freigeben Rückgaben">
             <h3>Spind wechseln oder Austritt erfassen</h3>
@@ -204,6 +227,7 @@
                 <li>Öffne die Aufgabe, um den Status zu ändern oder einen Kommentar zum Fortschritt zu speichern.</li>
             </ol>
             <p>Beim Anlegen benachrichtigt der eingerichtete E-Mail-Versand die aktiven Wehrleitungs-Konten mit hinterlegter Adresse in deiner Wehr.</p>
+            <p>Beschreibe im Titel die konkrete Aufgabe, etwa „Einweisung für neue Funkgeräte planen“. In die Beschreibung gehören die nötigen Schritte. Wenn du einen davon abgeschlossen hast, halte das als Kommentar fest. Ändere den Status auf <strong>Erledigt</strong>, sobald die gesamte Aufgabe abgeschlossen ist.</p>
         </article>
     </section>
     {% endif %}
