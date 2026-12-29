@@ -459,6 +459,31 @@ def initialisiere_datenbank():
             END $$;
         """)
 
+    if USING_POSTGRES:
+        db_execute(cursor, """
+            DO $$
+            BEGIN
+                IF to_regclass('kleidungsarten') IS NOT NULL THEN
+                    ALTER TABLE kleidungsarten ADD COLUMN IF NOT EXISTS wehr_id INTEGER REFERENCES wehren(id);
+                    CREATE UNIQUE INDEX IF NOT EXISTS kleidungsarten_allgemein_name_idx
+                        ON kleidungsarten (bezeichnung) WHERE wehr_id IS NULL;
+                    CREATE UNIQUE INDEX IF NOT EXISTS kleidungsarten_wehr_name_idx
+                        ON kleidungsarten (wehr_id, LOWER(bezeichnung)) WHERE wehr_id IS NOT NULL;
+                    ALTER TABLE kleidungsarten DROP CONSTRAINT IF EXISTS kleidungsarten_bezeichnung_unique;
+                END IF;
+            END $$;
+        """)
+    else:
+        db_execute(cursor, "PRAGMA table_info(kleidungsarten)")
+        spalten = {row["name"] for row in cursor.fetchall()}
+        if spalten:
+            if "wehr_id" not in spalten:
+                db_execute(cursor, "ALTER TABLE kleidungsarten ADD COLUMN wehr_id INTEGER REFERENCES wehren(id)")
+            db_execute(cursor, """
+                CREATE UNIQUE INDEX IF NOT EXISTS kleidungsarten_wehr_name_idx
+                ON kleidungsarten (wehr_id, LOWER(bezeichnung)) WHERE wehr_id IS NOT NULL
+            """)
+
     id_typ = "BIGSERIAL" if USING_POSTGRES else "INTEGER"
     db_execute(cursor, f"""
         CREATE TABLE IF NOT EXISTS maengelmeldungen (
@@ -2803,6 +2828,7 @@ def ergaenze_standardkleidung(cursor, wehr_id, mitglied_id):
         JOIN wehr_kleidungsstandard wks ON wks.wehr_id = m.wehr_id
         JOIN kleidungsarten ka ON ka.id = wks.kleidungsart_id
         WHERE m.id = ? AND m.wehr_id = ? AND m.aktiv = TRUE AND ka.aktiv = TRUE
+          AND (ka.wehr_id IS NULL OR ka.wehr_id = m.wehr_id)
           AND ka.bereich IN ('Einsatzkleidung', 'Ausgehuniform')
           AND NOT EXISTS (
               SELECT 1 FROM kleidung k
@@ -3531,24 +3557,7 @@ def mitglied_kleidung_hinzufuegen(id):
         verbindung.close()
         abort(404)
 
-    # ---------------------------------------------------------
-    # Alle aktiven Kleidungsarten laden
-    # ---------------------------------------------------------
-    db_execute(cursor, """
-        SELECT
-            id,
-            bezeichnung,
-            bereich,
-            sortierung
-        FROM kleidungsarten
-        WHERE aktiv = TRUE
-        ORDER BY
-            bereich ASC,
-            sortierung ASC,
-            bezeichnung ASC
-    """)
-
-    kleidungsarten = cursor.fetchall()
+    kleidungsarten = lade_kleidungsarten(cursor, mitglied["wehr_id"])
 
     # ---------------------------------------------------------
     # Neue Kleidungsart beim Mitglied hinzufügen
@@ -3594,9 +3603,8 @@ def mitglied_kleidung_hinzufuegen(id):
                 bezeichnung,
                 bereich
             FROM kleidungsarten
-            WHERE id = ?
-              AND aktiv = TRUE
-        """, (kleidungsart_id,))
+            WHERE id = ? AND aktiv = TRUE AND (wehr_id IS NULL OR wehr_id = ?)
+        """, (kleidungsart_id, mitglied["wehr_id"]))
 
         kleidungsart = cursor.fetchone()
 
@@ -3980,6 +3988,19 @@ def kleidung_bearbeiten(id):
         waesche_historie=waesche_historie
     )
 
+def lade_kleidungsarten(cursor, wehr_id):
+    sql = """
+        SELECT ka.id, ka.bezeichnung, ka.bereich, w.name AS wehr_name
+        FROM kleidungsarten ka LEFT JOIN wehren w ON w.id = ka.wehr_id
+        WHERE ka.aktiv = TRUE
+    """
+    if wehr_id is not None:
+        sql += " AND (ka.wehr_id IS NULL OR ka.wehr_id = ?)"
+    db_execute(cursor, sql + " ORDER BY ka.bereich, ka.sortierung, ka.bezeichnung, ka.id",
+               (wehr_id,) if wehr_id is not None else ())
+    return cursor.fetchall()
+
+
 @app.route("/kleidung/neu", methods=["GET", "POST"])
 @kleiderkammer_required
 def kleidung_neu():
@@ -3993,18 +4014,7 @@ def kleidung_neu():
     verbindung = hole_db_verbindung()
     cursor = verbindung.cursor()
 
-    db_execute(cursor, """
-        SELECT
-            id,
-            bezeichnung,
-            bereich,
-            sortierung
-        FROM kleidungsarten
-        WHERE aktiv = TRUE
-        ORDER BY bereich ASC, sortierung ASC, bezeichnung ASC
-    """)
-
-    kleidungsarten = cursor.fetchall()
+    kleidungsarten = lade_kleidungsarten(cursor, None if current_user.role == "admin" else aktive_wehr)
 
     if request.method == "POST":
         kleidungsart_id = request.form.get("kleidungsart_id", "").strip()
@@ -4034,6 +4044,15 @@ def kleidung_neu():
         except ValueError:
             verbindung.close()
             flash("Ungültige Kleidungsart.", "danger")
+            return redirect(url_for("kleidung_neu"))
+
+        db_execute(cursor, """
+            SELECT id FROM kleidungsarten
+            WHERE id = ? AND aktiv = TRUE AND (wehr_id IS NULL OR wehr_id = ?)
+        """, (kleidungsart_id, wehr_id))
+        if not cursor.fetchone():
+            verbindung.close()
+            flash("Diese Kleidungsart ist für die ausgewählte Wehr nicht verfügbar.", "danger")
             return redirect(url_for("kleidung_neu"))
 
         try:
@@ -4918,19 +4937,7 @@ def kleidung():
     db_execute(cursor, sql, params)
     kleidung_liste = cursor.fetchall()
 
-    # Kleidungsarten für Filter laden
-    db_execute(cursor, """
-        SELECT
-            id,
-            bezeichnung,
-            bereich,
-            sortierung
-        FROM kleidungsarten
-        WHERE aktiv = TRUE
-        ORDER BY bereich ASC, sortierung ASC, bezeichnung ASC
-    """)
-
-    kleidungsarten = cursor.fetchall()
+    kleidungsarten = lade_kleidungsarten(cursor, aktive_wehr)
 
     verbindung.close()
 
@@ -5153,9 +5160,8 @@ def kleidungsarten_verwalten():
                 db_execute(cursor, """
                     SELECT id
                     FROM kleidungsarten
-                    WHERE id = ?
-                      AND aktiv = TRUE
-                """, (kleidungsart_id,))
+                    WHERE id = ? AND aktiv = TRUE AND (wehr_id IS NULL OR wehr_id = ?)
+                """, (kleidungsart_id, aktive_wehr))
 
                 kleidungsart = cursor.fetchone()
 
@@ -5214,13 +5220,13 @@ def kleidungsarten_verwalten():
             ON wks.kleidungsart_id = ka.id
            AND wks.wehr_id = ?
 
-        WHERE ka.aktiv = TRUE
+        WHERE ka.aktiv = TRUE AND (ka.wehr_id IS NULL OR ka.wehr_id = ?)
 
         ORDER BY
             ka.bereich ASC,
             ka.sortierung ASC,
             ka.bezeichnung ASC
-    """, (aktive_wehr,))
+    """, (aktive_wehr, aktive_wehr))
 
     kleidungsarten = cursor.fetchall()
 
@@ -5236,143 +5242,58 @@ def kleidungsarten_verwalten():
 @kleiderkammer_required
 def kleidungsart_neu():
     aktive_wehr = get_aktive_wehr_id()
-
     if not aktive_wehr:
         flash("Bitte zuerst eine Wehr auswählen.", "danger")
-        return redirect(url_for("kleidungsarten_verwalten"))
+        return redirect(url_for("kleidung"))
 
-    erlaubte_bereiche = [
-        "Einsatzkleidung",
-        "Ausgehuniform"
-    ]
-
+    bezeichnung = request.form.get("bezeichnung", "").strip()
+    bereich = request.form.get("bereich", "").strip()
+    als_standard = request.form.get("als_standard") == "1"
     if request.method == "POST":
-        bezeichnung = request.form.get("bezeichnung", "").strip()
-        bereich = request.form.get("bereich", "").strip()
-        als_standard = request.form.get("als_standard") == "1"
-
-        if not bezeichnung:
-            flash("Bitte eine Bezeichnung eingeben.", "danger")
-            return render_template(
-                "kleidungsart_neu.html",
-                bezeichnung=bezeichnung,
-                bereich=bereich,
-                als_standard=als_standard
-            )
-
-        if bereich not in erlaubte_bereiche:
+        if request.form.get("wehr_id", type=int) != int(aktive_wehr):
+            flash("Die ausgewählte Wehr hat sich geändert. Bitte prüfe die Wehr und speichere erneut.", "danger")
+        elif not 1 <= len(bezeichnung) <= 150:
+            flash("Bitte eine Bezeichnung mit höchstens 150 Zeichen eingeben.", "danger")
+        elif bereich not in ("Einsatzkleidung", "Ausgehuniform"):
             flash("Bitte einen gültigen Bereich auswählen.", "danger")
-            return render_template(
-                "kleidungsart_neu.html",
-                bezeichnung=bezeichnung,
-                bereich=bereich,
-                als_standard=als_standard
-            )
-
-        verbindung = hole_db_verbindung()
-        cursor = verbindung.cursor()
-
-        try:
-            # Prüfen, ob die Kleidungsart bereits existiert
-            db_execute(cursor, """
-                SELECT id
-                FROM kleidungsarten
-                WHERE LOWER(bezeichnung) = LOWER(?)
-            """, (bezeichnung,))
-
-            vorhandene_art = cursor.fetchone()
-
-            if vorhandene_art:
+        else:
+            verbindung = hole_db_verbindung()
+            cursor = verbindung.cursor()
+            try:
+                db_execute(cursor, """
+                    INSERT INTO kleidungsarten (bezeichnung, bereich, sortierung, ist_standard, aktiv, wehr_id)
+                    SELECT ?, ?, COALESCE((
+                        SELECT MAX(sortierung) FROM kleidungsarten
+                        WHERE bereich = ? AND (wehr_id IS NULL OR wehr_id = ?)
+                    ), 0) + 1, FALSE, TRUE, ?
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM kleidungsarten
+                        WHERE LOWER(bezeichnung) = LOWER(?) AND (wehr_id IS NULL OR wehr_id = ?)
+                    )
+                    ON CONFLICT DO NOTHING
+                    RETURNING id
+                """, (bezeichnung, bereich, bereich, aktive_wehr, aktive_wehr, bezeichnung, aktive_wehr))
+                neue_art = cursor.fetchone()
+                if not neue_art:
+                    flash("Eine Kleidungsart mit dieser Bezeichnung existiert bereits.", "danger")
+                else:
+                    if als_standard:
+                        db_execute(cursor, """
+                            INSERT INTO wehr_kleidungsstandard (wehr_id, kleidungsart_id) VALUES (?, ?)
+                        """, (aktive_wehr, neue_art["id"]))
+                    verbindung.commit()
+                    flash(f"Kleidungsart „{bezeichnung}“ wurde angelegt.", "success")
+                    return redirect(url_for("kleidungsarten_verwalten"))
+            except (sqlite3.DatabaseError, PsycopgError):
+                verbindung.rollback()
+                app.logger.exception("Kleidungsart konnte nicht angelegt werden")
+                flash("Kleidungsart konnte nicht angelegt werden.", "danger")
+            finally:
                 verbindung.close()
 
-                flash(
-                    "Eine Kleidungsart mit dieser Bezeichnung existiert bereits.",
-                    "danger"
-                )
+    return render_template("kleidungsart_neu.html", bezeichnung=bezeichnung, bereich=bereich,
+                           als_standard=als_standard)
 
-                return render_template(
-                    "kleidungsart_neu.html",
-                    bezeichnung=bezeichnung,
-                    bereich=bereich,
-                    als_standard=als_standard
-                )
-
-            # Nächste Sortierungsnummer für den Bereich bestimmen
-            db_execute(cursor, """
-                SELECT COALESCE(MAX(sortierung), 0) + 1 AS neue_sortierung
-                FROM kleidungsarten
-                WHERE bereich = ?
-            """, (bereich,))
-
-            sortierung_row = cursor.fetchone()
-            neue_sortierung = sortierung_row["neue_sortierung"]
-
-            # Neue Kleidungsart anlegen
-            db_execute(cursor, """
-                INSERT INTO kleidungsarten (
-                    bezeichnung,
-                    bereich,
-                    sortierung,
-                    ist_standard,
-                    aktiv
-                )
-                VALUES (?, ?, ?, FALSE, TRUE)
-            """, (
-                bezeichnung,
-                bereich,
-                neue_sortierung
-            ))
-
-            # ID der neu angelegten Kleidungsart holen
-            if DATABASE_URL:
-                db_execute(cursor, "SELECT LASTVAL() AS id")
-                neue_art_row = cursor.fetchone()
-                neue_art_id = neue_art_row["id"]
-            else:
-                neue_art_id = cursor.lastrowid
-
-            # Falls gewünscht:
-            # Kleidungsart direkt als Standard für diese Wehr eintragen
-            if als_standard:
-                db_execute(cursor, """
-                    INSERT INTO wehr_kleidungsstandard (
-                        wehr_id,
-                        kleidungsart_id
-                    )
-                    VALUES (?, ?)
-                """, (
-                    aktive_wehr,
-                    neue_art_id
-                ))
-
-            verbindung.commit()
-
-            flash(
-                f"Kleidungsart „{bezeichnung}“ wurde angelegt.",
-                "success"
-            )
-
-            return redirect(url_for("kleidungsarten_verwalten"))
-
-        except Exception as e:
-            verbindung.rollback()
-
-            print("FEHLER kleidungsart_neu:", e)
-
-            flash(
-                "Kleidungsart konnte nicht angelegt werden.",
-                "danger"
-            )
-
-        finally:
-            verbindung.close()
-
-    return render_template(
-        "kleidungsart_neu.html",
-        bezeichnung="",
-        bereich="",
-        als_standard=False
-    )
 
 @app.route("/kleidung/<int:id>/aussondern", methods=["GET", "POST"])
 @kleiderkammer_required
@@ -6338,10 +6259,10 @@ def kleidung_mangel_melden():
     if aktive_wehr:
         kleidungsarten = lese_dataframe("""
             SELECT id, bezeichnung, bereich FROM kleidungsarten
-            WHERE aktiv = TRUE
+            WHERE aktiv = TRUE AND (wehr_id IS NULL OR wehr_id = ?)
             ORDER BY CASE WHEN bereich = 'Einsatzkleidung' THEN 0 ELSE 1 END,
                      bereich, sortierung, bezeichnung, id
-        """).to_dict(orient="records")
+        """, (aktive_wehr,)).to_dict(orient="records")
         for art in kleidungsarten:
             kleidungsgruppen.setdefault(art["bereich"], []).append(art)
     auswahl_namen = {

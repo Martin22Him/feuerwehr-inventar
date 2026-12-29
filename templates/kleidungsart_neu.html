@@ -100,13 +100,18 @@
         <h1>Neue Kleidungsart</h1>
 
         <div class="untertitel">
-            Neue Kleidungsart für die Kleiderverwaltung anlegen
+            Wehr {{ aktive_wehr_name }}
         </div>
 
     </div>
 
 
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ meldung }}</p>
+    {% endfor %}
+
     <form method="POST">
+        <input type="hidden" name="wehr_id" value="{{ aktive_wehr_id }}">
 
         <input
             type="hidden"
@@ -128,7 +133,8 @@
                     id="bezeichnung"
                     name="bezeichnung"
                     value="{{ bezeichnung or '' }}"
-                    placeholder="z. B. Softshelljacke"
+                    placeholder="z. B. Mütze"
+                    maxlength="150"
                     required
                 >
 
@@ -213,8 +219,8 @@
                 Kleidungsart anlegen
             </button>
 
-            <a href="{{ url_for('kleidungsarten_verwalten') }}">
-                Abbrechen
+            <a href="{{ url_for('kleidung') }}">
+                Zur Kleiderkammer
             </a>
 
         </div>

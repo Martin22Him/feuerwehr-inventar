@@ -167,6 +167,12 @@
 
             {% if kleiderkammer_zugriff %}
 
+                <a href="{{ url_for('kleidungsart_neu') }}" class="nav-button">
+                    + Kleidungsart anlegen
+                </a>
+                <a href="{{ url_for('kleidungsarten_verwalten') }}" class="nav-button">
+                    Standardausstattung
+                </a>
                 <a
                     href="{{ url_for('kleidung_neu') }}"
                     class="nav-button"
@@ -180,6 +186,10 @@
 
     </div>
 
+
+    {% for kategorie, meldung in get_flashed_messages(with_categories=true) %}
+        <p role="{{ 'alert' if kategorie == 'danger' else 'status' }}">{{ meldung }}</p>
+    {% endfor %}
 
     <form method="GET" class="filter-box">
 
