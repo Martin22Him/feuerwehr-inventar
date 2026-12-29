@@ -43,7 +43,9 @@ import requests
 from geraete_import import (
     baue_excel_vorlage, geraete_merkmale, lies_geraete_import, normalisiere_geraete_id, pruefregeln,
 )
-from pruefintervalle import iso_pruefdatum, naechste_faelligkeit, regelintervall, validiere_monate
+from pruefintervalle import (
+    addiere_kalendermonate, iso_pruefdatum, naechste_faelligkeit, regelintervall, validiere_monate,
+)
 from excel_pruefpunkte import EXTERNE_PRUEFUNG, excel_pruefpunkte
 
 app = Flask(__name__)
@@ -1550,58 +1552,56 @@ def startseite():
     if current_user.role not in PRUEFANSICHT_ROLLEN:
         return render_template("start.html", offene_maengel=offene_maengel)
 
-    df = lade_geraete_aus_db()
+    wehr_filter, params = wehr_filter_sql("g")
+    aktiv = "LOWER(CAST(g.aktiv AS TEXT)) IN ('true', 't', '1')"
+    filter_sql = f"{wehr_filter} AND {aktiv}" if wehr_filter else f" WHERE {aktiv}"
+    verbindung = hole_db_verbindung()
+    try:
+        cursor = verbindung.cursor()
+        db_execute(cursor, """
+            SELECT g.id, g.name, g.interne_nummer, g.fahrzeug, g.fachnummer,
+                   g.verfallsdatum, g.pruefstatus
+            FROM geraete g
+        """ + filter_sql, params)
+        geraete = {r["id"]: dict(r) for r in cursor.fetchall()}
+        db_execute(cursor, """
+            SELECT r.geraet_id, r.frist, r.intervall_monate, r.letzte_pruefung
+            FROM geraete_pruefregeln r JOIN geraete g ON g.id = r.geraet_id
+        """ + filter_sql + " ORDER BY r.geraet_id, r.position", params)
+        regeln = cursor.fetchall()
+    finally:
+        verbindung.close()
 
-    if aktive_wehr and "wehr_id" in df.columns:
-        df["wehr_id"] = pd.to_numeric(df["wehr_id"], errors="coerce")
-        df = df[df["wehr_id"] == int(aktive_wehr)]
+    fristen = {}
+    for regel in regeln:
+        if regel["geraet_id"] in geraete and (datum := naechste_faelligkeit(regel)):
+            fristen.setdefault(regel["geraet_id"], []).append((datum, "Prüfung", regel["frist"]))
+    for geraet in geraete.values():
+        if datum := iso_pruefdatum(geraet["verfallsdatum"]):
+            fristen.setdefault(geraet["id"], []).append((datum, "Verfall", ""))
 
-    if df.empty:
-        return render_template(
-            "start.html",
-            offene_maengel=offene_maengel,
-            anzahl_rot=0,
-            anzahl_gelb=0,
-            anzahl_gruen=0,
-            anzahl_blau=0,
-            naechste_pruefungen=[],
-            geraete_in_pruefung=[]
-        )
+    termine = []
+    for geraet_id, eintraege in fristen.items():
+        datum = min(eintrag[0] for eintrag in eintraege)
+        termine.append(dict(geraete[geraet_id], datum=datum,
+                            anlaesse=[(art, text) for tag, art, text in eintraege if tag == datum]))
+    termine.sort(key=lambda t: (t["datum"], t["id"]))
 
-    df["ablaufdatum_sort"] = pd.to_datetime(df["ablaufdatum"], errors="coerce")
-
-    pruef_df = df[df["ablaufdatum_sort"].notna()].copy()
-
-    heute = pd.Timestamp.today().normalize()
-    in_30_tagen = heute + pd.Timedelta(days=30)
-
-    rot_df = pruef_df[pruef_df["ablaufdatum_sort"] < heute]
-    gelb_df = pruef_df[
-        (pruef_df["ablaufdatum_sort"] >= heute) &
-        (pruef_df["ablaufdatum_sort"] <= in_30_tagen)
-    ]
-    gruen_df = pruef_df[pruef_df["ablaufdatum_sort"] > in_30_tagen]
-
-    blau_df = df[df["pruefstatus"] == "in Prüfung"]
-
-    geraete_in_pruefung = blau_df.to_dict(orient="records")
-
-    naechste_pruefungen = (
-        pruef_df.sort_values("ablaufdatum_sort")
-        .head(5)
-        .to_dict(orient="records")
-    )
+    heute = date.today()
+    vorschau_bis = addiere_kalendermonate(heute, 3)
+    ueberfaellig = sum(t["datum"] < heute for t in termine)
+    sichtbar = [t for t in termine if t["datum"] <= vorschau_bis]
 
     return render_template(
         "start.html",
         offene_maengel=offene_maengel,
-        anzahl_rot=len(rot_df),
-        anzahl_gelb=len(gelb_df),
-        anzahl_gruen=len(gruen_df),
-        anzahl_blau=len(blau_df),
-        naechste_pruefungen=naechste_pruefungen,
-        geraete_in_pruefung=geraete_in_pruefung
+        anzahl_rot=ueberfaellig,
+        anzahl_gelb=len(sichtbar) - ueberfaellig,
+        anzahl_gruen=len(termine) - len(sichtbar),
+        anzahl_blau=sum(g["pruefstatus"] == "in Prüfung" for g in geraete.values()),
+        naechste_pruefungen=sichtbar[:10],
     )
+
 
 ATEMSCHUTZ_KATEGORIE = "Atemschutzgerät"
 ATEMSCHUTZ_TYPEN = {
