@@ -1,0 +1,226 @@
+{% extends "base.html" %}
+{% block title %}Handbuch{% endblock %}
+{% block head %}
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="{{ url_for('static', filename='handbuch.css') }}">
+<script src="{{ url_for('static', filename='handbuch.js') }}" defer></script>
+{% endblock %}
+{% block content %}
+<main class="handbuch" aria-labelledby="handbuch-titel">
+    <header class="handbuch-kopf">
+        <h1 id="handbuch-titel">Handbuch</h1>
+        <div id="handbuch-suche" role="search" aria-label="Handbuch" hidden>
+            <label for="handbuch-suchfeld">Im Handbuch suchen</label>
+            <div class="handbuch-suchzeile">
+                <input id="handbuch-suchfeld" type="search" placeholder="z. B. Excel, Prüfdatum oder Spind" autocomplete="off">
+                <button id="handbuch-suche-leeren" type="button" hidden>Suche leeren</button>
+            </div>
+            <p id="handbuch-suchergebnis" role="status"></p>
+        </div>
+        <nav class="handbuch-inhalt" aria-label="Kapitel im Handbuch">
+            <a href="#einstieg">Einstieg</a>
+            {% if geraete_ansehen %}<a href="#geraete">Geräte &amp; Fahrzeuge</a>{% endif %}
+            {% if pruefungen_ansehen %}<a href="#pruefungen">Prüfungen</a>{% endif %}
+            {% if pruefungen_ansehen or kleiderkammer_zugriff %}<a href="#maengel">Mängelmeldungen</a>{% endif %}
+            {% if kleiderkammer_zugriff or wehrleitung_zugriff %}<a href="#kleiderkammer">Kleiderkammer</a>{% endif %}
+            {% if wehrleitung_zugriff %}<a href="#aufgaben">Aufgaben der Wehrleitung</a>{% endif %}
+            {% if current_user.role == 'admin' %}<a href="#verwaltung">Verwaltung</a>{% endif %}
+        </nav>
+    </header>
+
+    <section id="einstieg" class="handbuch-kapitel" aria-labelledby="einstieg-titel">
+        <h2 id="einstieg-titel">Einstieg</h2>
+        <article class="handbuch-anleitung" data-suchbegriffe="Startseite Standort Wehr wechseln Navigation Zugang Rollen">
+            <h3>In der richtigen Wehr arbeiten</h3>
+            <p>Oben im Kopfbereich siehst du, in welcher Wehr du arbeitest. Die Menüpunkte links zeigen die Bereiche, die dein Konto öffnen darf.</p>
+            {% if current_user.role == 'admin' %}
+            <p>Wähle vor einem Import oder einer Neuanlage oben die passende Wehr aus. Über <strong>Alle Wehren</strong> wechselst du zurück zur Gesamtansicht.</p>
+            {% elif not aktive_wehr_id %}
+            <p>Falls dein Konto noch keiner Wehr zugeordnet ist, lass die Zuordnung in der Benutzerverwaltung durch einen Admin ergänzen.</p>
+            {% endif %}
+            <a href="{{ url_for('startseite') }}">Zur Startseite</a>
+        </article>
+    </section>
+
+    {% if geraete_ansehen %}
+    <section id="geraete" class="handbuch-kapitel" aria-labelledby="geraete-titel">
+        <h2 id="geraete-titel">Geräte &amp; Fahrzeuge</h2>
+        <article class="handbuch-anleitung" data-suchbegriffe="Inventar Standort Fach Fahrzeug Lager Atemschutz Vollmaske Vollmasken Fluchthaube Lungenautomat Druckgasbehälter Barcode">
+            <h3>Ein Gerät oder seinen Standort finden</h3>
+            <ol>
+                <li>Öffne <a href="{{ url_for('geraete') }}">Gerätschaften</a>. Gib einen Suchbegriff ein oder wähle Standort und Kategorie. Klicke auf <strong>Filtern</strong>.</li>
+                <li>Öffne <strong>Details</strong>, um Gerätedaten, Prüfplanung und vorhandene Prüfprotokolle zu sehen. Bei bekanntem Barcode kannst du direkt die <a href="{{ url_for('barcode_suche') }}">Barcode-Suche</a> nutzen.</li>
+                <li>Für einen einzelnen Standort öffne <strong>Fahrzeuge</strong> oder das <a href="{{ url_for('geraetelager') }}">Gerätelager</a>. Unter <a href="{{ url_for('atemschutz') }}">Atemschutz</a> kannst du zusätzlich nach Geräteart filtern.</li>
+            </ol>
+        </article>
+        {% if geraete_bearbeiten %}
+        <article class="handbuch-anleitung" data-suchbegriffe="Inventar anlegen neues Gerät Fahrzeug ändern Ersatz Ausserdienst stilllegen">
+            <h3>Geräte und Fahrzeuge verwalten</h3>
+            <ul>
+                <li>Lege bei Bedarf über <a href="{{ url_for('fahrzeug_neu') }}">Fahrzeug anlegen</a> einen Standort an. Öffne anschließend <a href="{{ url_for('geraet_neu') }}">Gerät hinzufügen</a> und trage Gerät, Standort und Fach ein.</li>
+                <li>Wähle in der Geräteliste <strong>Bearbeiten</strong>, um die Gerätedaten oder den Dienststatus zu ändern.</li>
+                <li>Über <strong>Außer Dienst gestellte Geräte</strong> öffnest du die Liste der stillgelegten Geräte. Prüfe Gerät und Prüfprotokolle, bevor du einen Eintrag endgültig löschst.</li>
+            </ul>
+        </article>
+        <article class="handbuch-anleitung" data-suchbegriffe="XLSX Upload Export Geräte-ID Prüfdatum Prüfintervall Verfallsdatum Barcodes neue Wehr neue Fahrzeuge">
+            <h3>Geräte und Prüfdaten aus Excel übernehmen</h3>
+            <ol>
+                <li>Öffne <strong>Gerätschaften → Excel importieren</strong> und prüfe die Zielwehr.</li>
+                <li>Wähle im Formular den passenden Importmodus.
+                    <ul>
+                        <li><strong>Prüfplanung für bestehende Geräte übernehmen</strong> verwendet die Geräte-IDs aus dem Export der Zielwehr für die Zuordnung.</li>
+                        <li><strong>Nur Verfallsdaten bestehender Geräte übernehmen</strong> aktualisiert die eingetragenen Verfallsdaten anhand derselben Zuordnung.</li>
+                        <li><strong>Geräte aus Vorlage hinzufügen</strong> legt neue Einträge an. Lade die Importvorlage herunter und passe Standorte, interne Nummern und Barcodes an die Zielwehr an. Bei mehreren Prüfregeln je Gerät nutze das Blatt <strong>Prüfregeln</strong>.</li>
+                    </ul>
+                </li>
+                <li>Wähle die XLSX-Datei und klicke <strong>Vorschau öffnen</strong>. Kontrolliere Hinweise und markierte Zeilen. Ordne im Vorlagenmodus Standorte zu oder wähle <strong>Neu anlegen</strong> für einen neuen Standort. Ein neuer Standort mit dem Namen „Lager“ wird als Gerätelager angelegt.</li>
+                <li>Klicke <strong>Ausgewählte Geräte übernehmen</strong>. Öffne anschließend stichprobenartig die Gerätedetails und kontrolliere Standort, Prüfregeln und Verfallsdatum.</li>
+            </ol>
+            <a href="{{ url_for('geraete_excel_vorlage') }}">Excel-Importvorlage herunterladen</a>
+        </article>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if pruefungen_ansehen %}
+    <section id="pruefungen" class="handbuch-kapitel" aria-labelledby="pruefungen-titel">
+        <h2 id="pruefungen-titel">Prüfungen</h2>
+        <article class="handbuch-anleitung" data-suchbegriffe="Frist Fälligkeit Ablaufdatum überfällig Startseite Prüfungstermin Kontrollen Kalender zuletzt">
+            <h3>Prüftermine und Verfallsdaten nachsehen</h3>
+            <ol>
+                <li>Öffne <a href="{{ url_for('prueftermine') }}">Prüftermine</a>. Unter <strong>Prüfungen</strong> findest du die Termine aus den Prüfregeln. In <a href="{{ url_for('prueftermine', ansicht='verfall') }}">Verfallsdaten</a> stehen die hinterlegten Verfallsdaten der Geräte.</li>
+                <li>Suche nach dem Gerät oder filtere nach Standort und Kategorie. Öffne bei Bedarf <strong>Letztes Prüfdatum fehlt</strong> oder <strong>Prüfungen ohne Kalendertermin</strong>.</li>
+                <li>Unter <a href="{{ url_for('pruefauftrag') }}">Geräte in Prüfung</a> siehst du, welche Geräte aktuell zur Prüfung angemeldet sind. Auf der Startseite erscheinen bis zu zehn Geräte mit überfälligen oder innerhalb der nächsten drei Monate anstehenden Terminen.</li>
+            </ol>
+        </article>
+        {% if geraete_bearbeiten %}
+        <article class="handbuch-anleitung" data-suchbegriffe="Prüfintervall Prüfdatum letzte Prüfung nachtragen Ablaufdatum nächster Termin">
+            <h3>Eine Prüfregel oder ein Prüfdatum ändern</h3>
+            <ol>
+                <li>Öffne die Gerätedetails und wähle <strong>Prüfplanung bearbeiten</strong>.</li>
+                <li>Trage die Angaben in der passenden Prüfregel ein. Bei mehreren Regeln kann jede ein eigenes Intervall und ein eigenes letztes Prüfdatum haben.</li>
+                <li>Speichere die Prüfplanung und kontrolliere die nächste Fälligkeit. Beim Bearbeiten des Geräts kannst du im Feld <strong>Verwendbar bis</strong> das Verfallsdatum hinterlegen.</li>
+            </ol>
+        </article>
+        <article class="handbuch-anleitung" data-suchbegriffe="Rücklauf aus Prüfung Prüfprotokoll PDF Nachweis extern intern Barcode Sammelliste Scan">
+            <h3>Geräte in Prüfung setzen und zurückbuchen</h3>
+            <ol>
+                <li>Wähle in den Prüfterminen <strong>In Prüfung setzen</strong>. Für mehrere Geräte öffne unter <strong>Geräte in Prüfung</strong> die <strong>Barcode-Sammelliste</strong>.</li>
+                <li>Öffne nach der Rückkehr <strong>Geräte in Prüfung → Zurück aus Prüfung</strong>. Alternativ kannst du aus einer fälligen Prüfregel direkt <strong>Prüfung erfassen</strong> öffnen.</li>
+                <li>Wähle bei mehreren Regeln die durchgeführte Prüfung und klicke <strong>Prüfregel laden</strong>. Das Formular zeigt die zur Regel hinterlegten Prüfpunkte, sofern diese vorhanden sind. Andernfalls kannst du ein verfügbares Prüfschema auswählen.</li>
+                <li>Trage Prüfdatum, Prüfstelle und Ergebnis ein, bewerte die angezeigten Prüfpunkte und klicke <strong>Prüfung abschließen &amp; Protokoll speichern</strong>. Das gespeicherte Protokoll kannst du über die Gerätedetails öffnen.</li>
+            </ol>
+        </article>
+        {% endif %}
+        {% if geraete_bearbeiten or wehrleitung_zugriff %}
+        <article class="handbuch-anleitung" data-suchbegriffe="extern intern Prüfinstitut Firma Prüfpunkt Vorlage">
+            <h3>Prüfstellen und Prüfschemata finden</h3>
+            <p>Unter <a href="{{ url_for('pruefstellen_verwalten') }}">Prüfstellen</a> findest du die Prüfstellen. Unter <a href="{{ url_for('pruefschemata_liste') }}">Prüfschemata</a> öffnest du die Vorlagen mit ihren Prüfpunkten.</p>
+            {% if geraete_bearbeiten %}
+            <p>Du kannst Prüfstellen anlegen. Beim Löschen von Prüfschemata sind bereits in Prüfprotokollen verwendete Vorlagen geschützt.</p>
+            {% if current_user.role == 'admin' %}
+            <p>Als Admin kannst du Prüfstellen aus der Auswahlliste löschen.</p>
+            {% endif %}
+            {% endif %}
+        </article>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if pruefungen_ansehen or kleiderkammer_zugriff %}
+    <section id="maengel" class="handbuch-kapitel" aria-labelledby="maengel-titel">
+        <h2 id="maengel-titel">Mängelmeldungen</h2>
+        <article class="handbuch-anleitung" data-suchbegriffe="Schaden Defekt Beschädigung Kleidung Jacke Kupplungsschlüssel Barcode Fahrzeug">
+            <h3>Einen Mangel melden</h3>
+            <ol>
+                <li>Öffne <a href="{{ url_for('mangel_geraet_auswaehlen') }}">Mangel melden</a> auf der Startseite oder in der Navigation und wähle eine verfügbare Kategorie.</li>
+                {% if pruefungen_ansehen %}
+                <li>Bei <strong>Gerät</strong> suchst du nach Name, interner Nummer oder Barcode und wählst das passende Gerät. Bei <strong>Fahrzeug</strong> wählst du das Fahrzeug direkt aus.</li>
+                {% endif %}
+                <li>Bei <strong>Kleidung</strong> wählst du eine Kleidungsart oder gibst ein anderes Stück ein. Eine interne Nummer oder ein Barcode hilft bei der Zuordnung.</li>
+                <li>Beschreibe, was aufgefallen ist, und klicke <strong>Mangel melden</strong>. Warte auf die Bestätigung, dass die Meldung gespeichert wurde.</li>
+            </ol>
+        </article>
+        {% if geraete_bearbeiten or kleiderkammer_zugriff or wehrleitung_zugriff %}
+        <article class="handbuch-anleitung" data-suchbegriffe="Kommentar kommentieren Status offen erledigt Benachrichtigung Mail bearbeiten">
+            <h3>Meldungen bearbeiten und kommentieren</h3>
+            <ol>
+                <li>Öffne <a href="{{ url_for('maengel_liste') }}">Mängelmeldungen</a> und wähle einen Eintrag.</li>
+                <li>Setze den Status, ergänze bei Bedarf eine Bearbeitungsnotiz und klicke <strong>Änderungen speichern</strong>.</li>
+                <li>Für Rückfragen oder Zwischenstände schreibe unter <strong>Kommentare</strong> einen Eintrag und klicke <strong>Kommentar speichern</strong>.</li>
+            </ol>
+        </article>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if kleiderkammer_zugriff or wehrleitung_zugriff %}
+    <section id="kleiderkammer" class="handbuch-kapitel" aria-labelledby="kleiderkammer-titel">
+        <h2 id="kleiderkammer-titel">Kleiderkammer</h2>
+        <article class="handbuch-anleitung" data-suchbegriffe="Kleiderbestand Einsatzkleidung Ausgehuniform Dienstgradabzeichen Spind Mitglieder">
+            <h3>Kleidung und Zuordnungen nachsehen</h3>
+            <p>Unter <a href="{{ url_for('kleidung') }}">Kleidung</a> findest du den Bestand. Unter <a href="{{ url_for('mitglieder') }}">Mitglieder</a> öffnest du den Spind und siehst Dienstgrad, Einsatzkleidung und Ausgehuniform der Person. <a href="{{ url_for('dienstgradabzeichen') }}">Dienstgradabzeichen</a> zeigt die Bestände in der Kleiderkammer.</p>
+        </article>
+        {% if kleiderkammer_zugriff %}
+        <article class="handbuch-anleitung" data-suchbegriffe="XLSX Upload Personen-Export Mitglieder-ID Konflikt Importvorschau Grundausstattung Spind">
+            <h3>Mitglieder aus Excel importieren</h3>
+            <ol>
+                <li>Öffne <strong>Mitglieder → Mitglieder aus Excel importieren</strong>. Die Seite zeigt die Spalten und ihre Reihenfolge. Plane je Mitglied oder freiem Spind eine Zeile ein. Die externe Mitglieder-ID darf bei einem neuen Mitglied leer sein.</li>
+                <li>Wähle die XLSX-Datei und klicke <strong>Vorschau anzeigen</strong>. Prüfe die Zielwehr und entscheide bei Konflikten, ob du den vorhandenen Eintrag behältst, aktualisierst oder, falls angeboten, ersetzt. Beim Aktualisieren bleiben zugeordnete Kleidungsstücke erhalten.</li>
+                <li>Klicke <strong>In die Datenbank übernehmen</strong>. Bei neu angelegten Mitgliedern findest du die vorgesehenen Einträge zur Grundausstattung im Spind.</li>
+            </ol>
+            <a href="{{ url_for('mitglieder_excel') }}">Zum Mitgliederimport und Spaltenaufbau</a>
+        </article>
+        <article class="handbuch-anleitung" data-suchbegriffe="Zusatzkleidung hinzufügen Ausgabe Ausgeben Entfernen Rückgabe Waschgang Wäschezähler Einsatzjacke Einsatzhose TH Brand">
+            <h3>Kleidung ausgeben, zurücknehmen und zur Wäsche buchen</h3>
+            <ol>
+                <li>Öffne das Mitglied und wähle <strong>Einsatzkleidung</strong> oder <strong>Ausgehuniform</strong>. Ergänze bei Bedarf über <strong>Zusatzkleidung hinzufügen</strong> einen Eintrag.</li>
+                <li>Bearbeite die Zuordnung beim jeweiligen Stück. Bestätige eine geplante Ausgabe mit <strong>Ausgabe bestätigen</strong>. Nutze bei Rückgabe oder Entfernung die Aktion am Kleidungsstück.</li>
+                <li>Für Einsatzjacken und Einsatzhosen in den Varianten TH und Brand kannst du <strong>Zur Wäsche</strong> und <strong>Aus Wäsche zurück</strong> buchen.</li>
+            </ol>
+        </article>
+        <article class="handbuch-anleitung" data-suchbegriffe="Dienstgrad Abzeichen Beförderung Paar Rückbuchung Bestand">
+            <h3>Eine Beförderung erfassen</h3>
+            <p>Wähle beim Mitglied unter <strong>Dienstgrad</strong> den neuen Grad und trage die ausgegebenen Paare ein. Ein Paar besteht aus zwei Abzeichen. Mit <strong>Dienstgrad und Ausgabe speichern</strong> wird der Wechsel gebucht und der Bestand entsprechend angepasst.</p>
+        </article>
+        <article class="handbuch-anleitung" data-suchbegriffe="Spindwechsel Austritt inaktiv Mitglied Räumen freigeben Rückgaben">
+            <h3>Spind wechseln oder Austritt erfassen</h3>
+            <ul>
+                <li>Wähle unter <strong>Spind und Mitgliedsstatus</strong> einen freien Spind und klicke <strong>Spind wechseln</strong>.</li>
+                <li>Bei einem Austritt klickst du <strong>Mitglied inaktiv setzen</strong>. Prüfe anschließend <strong>Offene Rückgaben</strong> und buche die zurückgegebenen Stücke und Abzeichen. Gib den geräumten Spind frei, sobald er wieder vergeben werden kann.</li>
+            </ul>
+        </article>
+        {% endif %}
+    </section>
+    {% endif %}
+
+    {% if wehrleitung_zugriff %}
+    <section id="aufgaben" class="handbuch-kapitel" aria-labelledby="aufgaben-titel">
+        <h2 id="aufgaben-titel">Aufgaben der Wehrleitung</h2>
+        <article class="handbuch-anleitung" data-suchbegriffe="Aufgabe anlegen Fortschritt Kommentar kommentieren Status E-Mail Benachrichtigung">
+            <h3>Aufgaben anlegen und den Fortschritt festhalten</h3>
+            <ol>
+                <li>Öffne <a href="{{ url_for('wehrleitung') }}">Wehrleitung → Aufgaben</a>, gib Titel und Beschreibung ein und lege die Aufgabe an.</li>
+                <li>Öffne die Aufgabe, um den Status zu ändern oder einen Kommentar zum Fortschritt zu speichern.</li>
+            </ol>
+            <p>Beim Anlegen benachrichtigt der eingerichtete E-Mail-Versand die aktiven Wehrleitungs-Konten mit hinterlegter Adresse in deiner Wehr.</p>
+        </article>
+    </section>
+    {% endif %}
+
+    {% if current_user.role == 'admin' %}
+    <section id="verwaltung" class="handbuch-kapitel" aria-labelledby="verwaltung-titel">
+        <h2 id="verwaltung-titel">Verwaltung</h2>
+        <article class="handbuch-anleitung" data-suchbegriffe="Konto Benutzer Zugang Passwort Rolle Rechte Admin Gerätewart Kleiderkammerwart Wehrleitung E-Mail">
+            <h3>Benutzer, Rollen und Wehren einrichten</h3>
+            <ol>
+                <li>Lege eine neue Wehr unter <a href="{{ url_for('wehren_liste') }}">Wehren</a> an.</li>
+                <li>Öffne die <a href="{{ url_for('benutzer_liste') }}">Benutzerverwaltung</a>. Wähle beim Anlegen oder Bearbeiten eines Kontos die passende Rolle und Wehr.</li>
+                <li>Hinterlege die E-Mail-Adresse beim Konto, wenn es Benachrichtigungen seiner Rolle erhalten soll.</li>
+            </ol>
+        </article>
+    </section>
+    {% endif %}
+    <p class="handbuch-zurueck"><a href="#handbuch-titel">Zum Seitenanfang</a></p>
+</main>
+{% endblock %}

@@ -1592,6 +1592,12 @@ def pruefpunkt_bearbeiten(id):
 
     return render_template("pruefpunkt_bearbeiten.html", punkt=punkt)
 
+@app.route("/handbuch")
+@login_required
+def handbuch():
+    return render_template("handbuch.html")
+
+
 @app.route("/")
 @login_required
 def startseite():
