@@ -1,0 +1,146 @@
+.content {
+    min-width: 0;
+}
+
+.sidebar [aria-current="page"] {
+    background: #243f6b;
+    color: #fff;
+}
+
+.handbuch {
+    max-width: 65rem;
+    margin-inline: auto;
+    color: #223247;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
+.handbuch [hidden] {
+    display: none;
+}
+
+.handbuch-kopf,
+.handbuch-anleitung {
+    padding: clamp(14px, 3vw, 24px);
+    background: #fff;
+    border: 1px solid #d5dfeb;
+    border-radius: 10px;
+}
+
+.handbuch-kopf {
+    border-top: 3px solid #4c6fae;
+}
+
+.handbuch h1,
+.handbuch h3 {
+    margin: 0;
+    color: #243f6b;
+}
+
+.handbuch a {
+    color: #234f8b;
+    text-underline-offset: 0.15em;
+}
+
+.handbuch :focus-visible {
+    outline: 2px solid #234f8b;
+    outline-offset: 3px;
+}
+
+#handbuch-suche {
+    margin-top: 1em;
+}
+
+#handbuch-suche label {
+    display: block;
+    font-weight: 700;
+    margin-bottom: 5px;
+}
+
+.handbuch-suchzeile,
+.handbuch-inhalt {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+#handbuch-suchfeld {
+    flex: 1 1 14rem;
+    min-width: 0;
+    border: 1px solid #657a97;
+    border-radius: 6px;
+    padding: 9px 11px;
+    font: inherit;
+}
+
+#handbuch-suche-leeren,
+.handbuch-inhalt a {
+    border: 1px solid #c6d4e6;
+    border-radius: 6px;
+    background: #f1f5fa;
+    color: #243f6b;
+    padding: 6px 10px;
+    font: inherit;
+}
+
+#handbuch-suche-leeren {
+    cursor: pointer;
+}
+
+#handbuch-suchergebnis:empty {
+    margin: 0;
+}
+
+.handbuch-inhalt {
+    margin-top: 14px;
+}
+
+.handbuch-kapitel {
+    margin-top: 26px;
+}
+
+.handbuch-anleitung + .handbuch-anleitung {
+    margin-top: 10px;
+}
+
+.handbuch-anleitung p:last-child,
+.handbuch-anleitung ol:last-child,
+.handbuch-anleitung ul:last-child {
+    margin-bottom: 0;
+}
+
+.handbuch-anleitung li + li {
+    margin-top: 5px;
+}
+
+@media (max-width: 760px) {
+    .sidebar {
+        width: 10rem;
+        flex-shrink: 0;
+    }
+
+    .content {
+        padding: 14px;
+    }
+
+    .header,
+    .header-right {
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+}
+
+@media (max-width: 520px) {
+    .layout {
+        flex-direction: column;
+    }
+
+    .sidebar {
+        min-height: 0;
+        width: auto;
+    }
+
+    .sidebar .nav-group {
+        display: none;
+    }
+}

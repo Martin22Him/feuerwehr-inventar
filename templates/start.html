@@ -5,6 +5,19 @@
 {% block content %}
 
 <style>
+    .start-ueberschrift {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 16px;
+    }
+
+    .start-ueberschrift h2,
+    .start-ueberschrift .start-karte-links {
+        margin: 0;
+    }
+
     .start-bereiche {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
@@ -67,7 +80,10 @@
     }
 </style>
 
-<h2>Startseite</h2>
+<div class="start-ueberschrift">
+    <h2>Startseite</h2>
+    <div class="start-karte-links"><a href="{{ url_for('handbuch') }}">Handbuch öffnen</a></div>
+</div>
 
 {% if kleiderkammer_zugriff or geraete_ansehen %}
 <div class="start-bereiche">

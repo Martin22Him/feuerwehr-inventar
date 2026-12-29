@@ -245,6 +245,7 @@
             background-color: #cfe2ff !important;
         }
     </style>
+    {% block head %}{% endblock %}
 </head>
 
 <body>
@@ -294,6 +295,9 @@
 
     <nav class="sidebar" aria-label="Hauptnavigation">
         <a href="{{ url_for('startseite') }}" class="nav-button">Startseite</a>
+        {% if current_user.is_authenticated %}
+            <a href="{{ url_for('handbuch') }}" class="nav-button"{% if request.endpoint == 'handbuch' %} aria-current="page"{% endif %}>Handbuch</a>
+        {% endif %}
 
         {% if geraete_ansehen %}
             <section class="nav-group" aria-labelledby="nav-geraete">
